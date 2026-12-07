@@ -1406,8 +1406,8 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                 @Override
                 public void onClick(View v) {
                     Integer currentSelection = TrackSelectionResolver.resolveDisplaySubtitleStreamIndex(mBaseItem, mediaSource, videoQueueManager.getValue());
-                    TrackSelectionHelper.INSTANCE.showSubtitleTrackSelection(
-                            requireContext(),
+                    FullDetailsFragmentHelperKt.showDetailsSubtitleTrackSelection(
+                            FullDetailsFragment.this,
                             mediaSource,
                             currentSelection,
                             (selectedIndex) -> {

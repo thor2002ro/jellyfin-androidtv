@@ -14,6 +14,43 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import java.util.UUID
 
 class TrackSelectionResolverTests : FunSpec({
+	test("auto-translated selection follows the saved translation after its index, codec and title change") {
+		val item = item()
+		val queue = VideoQueueManager()
+		val virtual = stream(7, "rum", codec = "webvtt").copy(
+			title = "Romanian (Auto-translated)",
+			deliveryUrl = "/Videos/item/version/Subtitles/1000000/0/Stream.vtt",
+		)
+		val regular = stream(7, "rum", codec = "webvtt").copy(isDefault = true)
+		val otherFormat = stream(9, "rum", codec = "ass").copy(isExternal = true, title = "Auto-translated")
+		val saved = otherFormat.copy(index = 12, codec = "srt")
+		TrackSelectionResolver.storeSelectedSubtitleTrack(item, source(virtual), queue, 7)
+
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(regular, otherFormat, saved), queue) shouldBe 12
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(virtual, otherFormat, saved), queue) shouldBe 12
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(virtual, otherFormat), queue) shouldBe 7
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(regular, otherFormat), queue) shouldBe -1
+
+		val virtualAss = virtual.copy(codec = "ass", deliveryUrl = virtual.deliveryUrl!!.replace(".vtt", ".ass"))
+		TrackSelectionResolver.storeSelectedSubtitleTrack(item, source(virtualAss), queue, 7)
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(virtualAss, saved, otherFormat), queue) shouldBe 9
+	}
+
+	test("auto-translated Chinese selection keeps the requested script") {
+		val item = item()
+		val queue = VideoQueueManager()
+		val virtual = stream(7, "chi", codec = "webvtt").copy(
+			title = "Chinese (Auto-translated)",
+			deliveryUrl = "/Videos/item/version/Subtitles/1000000/0/Stream.vtt?translationLanguage=zh-Hant",
+		)
+		val simplified = stream(7, "chi", codec = "srt").copy(isExternal = true, path = "/movie.Auto-translated.zh-Hans.zh.srt")
+		val traditional = simplified.copy(index = 12, path = "/movie.Auto-translated.zh-Hant.zh.srt")
+		TrackSelectionResolver.storeSelectedSubtitleTrack(item, source(virtual), queue, 7)
+
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(simplified, traditional), queue) shouldBe 12
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, source(simplified), queue) shouldBe -1
+	}
+
 	test("an unmapped subtitle does not replace a saved choice with off") {
 		val item = episode()
 		val queue = VideoQueueManager()
