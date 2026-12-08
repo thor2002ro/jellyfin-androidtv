@@ -300,7 +300,7 @@ private fun createJellyfinMediaStreamOptions(
 
 	return JellyfinMediaStreamOptions(
 		audioStreamIndex = TrackSelectionResolver.resolvePlaybackAudioStreamIndex(item, mediaSource, videoQueueManager),
-		subtitleStreamIndex = TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, mediaSource, videoQueueManager),
+		subtitleStreamIndex = TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, mediaSource, videoQueueManager, usePreparedIndex = true),
 		alwaysBurnInSubtitleWhenTranscoding = userPreferences[UserPreferences.subtitlesBurnDuringTranscode],
 	)
 }

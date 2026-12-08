@@ -22,6 +22,7 @@ data class TrackChoice(
 	val channels: Int? = null,
 	val autoTranslated: Boolean = false,
 	val subtitleScript: String? = null,
+	val preparedSourceId: String? = null,
 ) {
 	internal val isAutoTranslatedChoice: Boolean
 		get() = autoTranslated || title?.endsWith(" (Auto-translated)", ignoreCase = true) == true

@@ -521,7 +521,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
         // Check for stored track selections from detail screen
         Integer storedAudioIndex = TrackSelectionResolver.resolvePlaybackAudioStreamIndex(item, currentMediaSource, videoQueueManager.getValue());
-        TrackSelectionManager.TrackSelection storedSubtitleSelection = TrackSelectionResolver.getExplicitSubtitleSelection(item, currentMediaSource);
+        TrackSelectionManager.TrackSelection storedSubtitleSelection = TrackSelectionResolver.getPlaybackRequestSubtitleSelection(item, currentMediaSource);
 
         if (storedSubtitleSelection.getHasSelection()) {
             internalOptions.setSubtitleStreamIndex(storedSubtitleSelection.getTrackIndex());

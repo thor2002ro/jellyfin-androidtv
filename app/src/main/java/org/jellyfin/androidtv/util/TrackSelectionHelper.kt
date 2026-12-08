@@ -65,6 +65,7 @@ object TrackSelectionHelper {
 				if (!onTrackSelected(selectedIndex, dialog as AlertDialog)) dialog.dismiss()
 			}
 			.setNegativeButton(R.string.btn_cancel, null)
+			.setNeutralButton(R.string.subtitle_translation_regenerate, null)
 			.show()
 	}
 
