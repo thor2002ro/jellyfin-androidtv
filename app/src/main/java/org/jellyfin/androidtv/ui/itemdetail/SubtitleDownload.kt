@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -42,7 +43,14 @@ import java.text.NumberFormat
 import java.util.Locale
 
 private data class Language(val code: String, val iso2: String, val name: String)
-private data class Result(val subtitle: RemoteSubtitleInfo, val language: String)
+private data class Result(val subtitle: RemoteSubtitleInfo, val language: Language)
+
+private fun MediaStream.matchesLanguage(target: Language): Boolean {
+	val code = language?.takeIf { it.isNotBlank() && !it.equals("und", true) } ?: return false
+	return code.equals(target.code, true) || code.toIso2LanguageCodeOrNull()?.let {
+		it == target.iso2.toIso2LanguageCodeOrNull()
+	} == true
+}
 
 private fun String.fileName(): String? {
 	// Local paths can contain literal # and ? characters. Only URLs have query and fragment delimiters.
@@ -55,16 +63,13 @@ private fun MediaSourceInfo.externalTracks() = mediaStreams.orEmpty().filter {
 	it.type == MediaStreamType.SUBTITLE && it.isExternal && it.autoTranslatedSubtitleFormat() == null
 }
 
-private fun MediaStream.trackLabel() = path?.fileName()?.takeIf(String::isNotBlank)
-	?: displayTitle ?: title ?: listOfNotNull(language, codec, "#$index").joinToString(" · ")
-
 private fun MediaStream.identity() = path?.takeIf(String::isNotBlank) ?: listOf(language, codec, title, displayTitle).toString()
 
 class SubtitleDownload(
 	context: Context,
 	private val owner: LifecycleOwner,
 	private val item: BaseItemDto,
-	private val sourceId: String?,
+	private var sourceId: String?,
 	private val onRefresh: (BaseItemDto, MediaSourceInfo, Int?) -> Unit,
 ) : KoinComponent, DefaultLifecycleObserver {
 	companion object : KoinComponent {
@@ -84,7 +89,6 @@ class SubtitleDownload(
 	private val ui = DialogSubtitleDownloadBinding.inflate(LayoutInflater.from(dialog.context))
 	private val numbers = NumberFormat.getNumberInstance()
 	private var request: Job? = null
-	private var childDialog: AlertDialog? = null
 	private var refreshed: BaseItemDto? = null
 	private var selectedIndex: Int? = null
 	private var active = true
@@ -100,7 +104,6 @@ class SubtitleDownload(
 		dialog.setOnDismissListener {
 			owner.lifecycle.removeObserver(this)
 			request?.cancel()
-			childDialog?.dismiss()
 			val latest = refreshed
 			if (active && latest != null) onRefresh(latest, latest.source(), selectedIndex)
 		}
@@ -109,7 +112,9 @@ class SubtitleDownload(
 		dialog.window?.setLayout((screen.widthPixels * 0.82).toInt(), (screen.heightPixels * 0.9).toInt())
 		runRequest(R.string.subtitle_download_loading, R.string.subtitle_download_loading_error) {
 			val current = api.libraryApi.getItem(item.id).content
-			showVideo(current.source())
+			val source = current.source()
+			sourceId = source.id
+			showVideo(source)
 			val languages = api.localizationApi.getCultures().content.mapNotNull { culture ->
 				val code = culture.threeLetterIsoLanguageName?.takeIf(String::isNotBlank) ?: return@mapNotNull null
 				Language(code, culture.twoLetterIsoLanguageName, culture.displayName.ifBlank { code })
@@ -157,15 +162,6 @@ class SubtitleDownload(
 		val name = source.path?.fileName() ?: item.path?.fileName()
 			?: dialog.context.getString(R.string.subtitle_video_name_unavailable, source.name ?: item.name.orEmpty())
 		ui.videoFilename.text = listOfNotNull(name, frameRate(fps)).joinToString(" · ")
-		val tracks = source.externalTracks()
-		ui.existingSubtitles.isVisible = tracks.isNotEmpty()
-		ui.existingSubtitles.text = dialog.context.getString(R.string.subtitle_download_existing, tracks.size)
-		ui.existingSubtitles.setOnClickListener {
-			childDialog = AlertDialog.Builder(dialog.context)
-				.setTitle(ui.existingSubtitles.text)
-				.setAdapter(trackAdapter(tracks), null)
-				.setPositiveButton(android.R.string.ok, null).show()
-		}
 	}
 
 	private fun frameRate(rate: Float?) = rate?.takeIf { it.isFinite() && it > 0 }?.let {
@@ -216,7 +212,7 @@ class SubtitleDownload(
 			for (language in group) {
 				try {
 					api.subtitleApi.searchRemoteSubtitles(item.id, language.code).content
-						.filter { !it.id.isNullOrBlank() }.forEach { results.add(Result(it, language.name)) }
+						.filter { !it.id.isNullOrBlank() }.forEach { results.add(Result(it, language)) }
 				} catch (error: Exception) {
 					if (error is CancellationException || error.denied()) throw error
 					Timber.w(error, "Subtitle search failed for %s", language.code)
@@ -238,30 +234,14 @@ class SubtitleDownload(
 				}
 			}
 			ui.subtitleResults.setOnItemClickListener { _, _, index, _ ->
-				confirmDownload(sorted[index])
+				download(sorted[index])
 			}
 			ui.subtitleResults.isVisible = true
 		}
 	}
 
-	private fun trackAdapter(tracks: List<MediaStream>) =
-		ArrayAdapter(dialog.context, R.layout.item_subtitle_filename, tracks.map { it.trackLabel() })
-
 	private fun subtitleName(sub: RemoteSubtitleInfo) = sub.name?.takeIf(String::isNotBlank)
 		?: dialog.context.getString(R.string.subtitle_name_unavailable)
-
-	private fun confirmDownload(result: Result) {
-		val sub = result.subtitle
-		val details = listOfNotNull(result.language, sub.providerName, sub.format, frameRate(sub.frameRate))
-			.filter(String::isNotBlank).joinToString(" · ")
-		// The message scrolls with the D-pad even when a release name exceeds the list viewport.
-		childDialog = AlertDialog.Builder(dialog.context)
-			.setTitle(R.string.subtitle_download_action)
-			.setMessage(dialog.context.getString(R.string.subtitle_compare_names, ui.videoFilename.text, subtitleName(sub), details))
-			.setNegativeButton(R.string.btn_cancel, null)
-			.setPositiveButton(R.string.subtitle_download_action) { _, _ -> download(requireNotNull(sub.id)) }
-			.show()
-	}
 
 	private fun bindResult(row: View, result: Result) {
 		val sub = result.subtitle
@@ -269,7 +249,7 @@ class SubtitleDownload(
 			text = subtitleName(sub)
 			setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_download_subtitle, 0)
 		}
-		val details = listOfNotNull(result.language, sub.providerName, sub.format, frameRate(sub.frameRate),
+		val details = listOfNotNull(result.language.name, sub.providerName, sub.format, frameRate(sub.frameRate),
 			sub.downloadCount?.let { row.context.getString(R.string.subtitle_download_count, it) })
 		row.findViewById<TextView>(android.R.id.text2).text = listOfNotNull(
 			details.filter(String::isNotBlank).joinToString(" · "), sub.comment?.takeIf(String::isNotBlank)
@@ -286,10 +266,51 @@ class SubtitleDownload(
 		}
 	}
 
-	private fun download(id: String) {
+	private suspend fun replaceOlderTracks(
+		updated: BaseItemDto,
+		before: List<MediaStream>,
+		keep: MediaStream,
+		language: Language,
+	): BaseItemDto {
+		val old = before.filter { it.matchesLanguage(language) }
+		if (old.isEmpty()) return updated
+		val keepPath = keep.path
+		check(!keepPath.isNullOrBlank() && before.none { it.path.equals(keepPath, ignoreCase = true) })
+		check(!sourceId.isNullOrBlank())
+		val source = updated.source()
+		val tracks = source.externalTracks()
+		val retained = tracks.single { it.path == keepPath && it.matchesLanguage(language) }
+		val itemStreams = updated.mediaStreams.orEmpty()
+		val indices = mutableSetOf<Int>()
+		for (previous in old) {
+			val path = previous.path
+			check(!path.isNullOrBlank())
+			val target = tracks.singleOrNull { it.path == path && it.matchesLanguage(language) } ?: continue
+			check(target.index >= 0 && target.index != retained.index)
+			check(source.mediaStreams.orEmpty().single { it.index == target.index } == target)
+			// The delete endpoint takes an item ID, not a media source ID.
+			if (itemStreams.isNotEmpty() || updated.mediaSources.orEmpty().size > 1) {
+				val candidate = itemStreams.single { it.index == target.index }
+				check(candidate.type == MediaStreamType.SUBTITLE && candidate.isExternal &&
+					candidate.path == path && candidate.matchesLanguage(language))
+				check(itemStreams.single { it.index == retained.index }.path == keepPath)
+			}
+			indices.add(target.index)
+		}
+		// Delete highest first so compacting the list leaves lower pending indices intact.
+		for (index in indices.sortedDescending()) {
+			api.subtitleApi.deleteSubtitle(item.id, index)
+		}
+		val current = if (indices.isEmpty()) updated else api.libraryApi.getItem(item.id).content
+		check(current.source().externalTracks().single { it.matchesLanguage(language) }.path == keepPath)
+		return current
+	}
+
+	private fun download(result: Result) {
 		runRequest(R.string.subtitle_download_progress, R.string.subtitle_download_failed) {
-			val before = api.libraryApi.getItem(item.id).content.source().externalTracks().map { it.identity() }
-			api.subtitleApi.downloadRemoteSubtitles(item.id, id)
+			val original = api.libraryApi.getItem(item.id).content.source()
+			val before = original.externalTracks()
+			api.subtitleApi.downloadRemoteSubtitles(item.id, requireNotNull(result.subtitle.id))
 			clearResults()
 			status(R.string.subtitle_download_checking)
 			repeat(10) { attempt ->
@@ -301,24 +322,60 @@ class SubtitleDownload(
 					Timber.w(error, "Retrying subtitle refresh")
 					return@repeat
 				}
-				val source = updated.source()
-				val remaining = before.toMutableList()
-				val added = source.externalTracks().filterNot { remaining.remove(it.identity()) }
-				if (added.isEmpty()) return@repeat
-				refreshed = updated
-				showVideo(source)
-				ui.searchControls.isVisible = false
-				status(R.string.subtitle_download_use)
-				dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText(android.R.string.ok)
-				ui.subtitleResults.adapter = trackAdapter(added)
-				ui.subtitleResults.setOnItemClickListener { _, _, index, _ ->
-					selectedIndex = added[index].index
-					dialog.dismiss()
+				if (updated.source().path != original.path) return@repeat
+				val remaining = before.map { it.identity() }.toMutableList()
+				val added = updated.source().externalTracks().filterNot { remaining.remove(it.identity()) }
+					.filter { it.matchesLanguage(result.language) }.singleOrNull() ?: return@repeat
+				var cleanupFailed = false
+				val latest = try {
+					replaceOlderTracks(updated, before, added, result.language)
+				} catch (error: Exception) {
+					if (error is CancellationException) throw error
+					Timber.w(error, "Could not verify subtitle replacement")
+					cleanupFailed = true
+					// A delete may have succeeded before the error. Never reuse the pre-delete index.
+					refreshAfterCleanupError(added, result.language) ?: run {
+						status(R.string.subtitle_download_pending)
+						return@runRequest
+					}
 				}
-				ui.subtitleResults.isVisible = true
+				val source = latest.source()
+				val selected = source.externalTracks().singleOrNull {
+					it.identity() == added.identity() && it.matchesLanguage(result.language)
+				}
+				if (source.path != original.path || selected == null ||
+					source.mediaStreams.orEmpty().singleOrNull { it.index == selected.index } != selected
+				) {
+					status(R.string.subtitle_download_pending)
+					return@runRequest
+				}
+				if (cleanupFailed) {
+					Toast.makeText(dialog.context, R.string.subtitle_download_cleanup_failed, Toast.LENGTH_LONG).show()
+				}
+				refreshed = latest
+				selectedIndex = selected.index
+				dialog.dismiss()
 				return@runRequest
 			}
 			status(R.string.subtitle_download_pending)
 		}
+	}
+
+	private suspend fun refreshAfterCleanupError(added: MediaStream, language: Language): BaseItemDto? {
+		repeat(6) { attempt ->
+			if (attempt > 0) delay(500L)
+			val current = try {
+				api.libraryApi.getItem(item.id).content
+			} catch (error: Exception) {
+				if (error is CancellationException || error.denied()) throw error
+				Timber.w(error, "Retrying subtitle refresh after cleanup")
+				return@repeat
+			}
+			if (current.source().externalTracks().count {
+					it.identity() == added.identity() && it.matchesLanguage(language)
+				} == 1
+			) return current
+		}
+		return null
 	}
 }

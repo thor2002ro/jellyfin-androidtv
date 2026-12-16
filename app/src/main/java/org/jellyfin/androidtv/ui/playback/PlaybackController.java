@@ -52,6 +52,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 
 import kotlin.Lazy;
@@ -395,11 +396,16 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private boolean pauseAfterSubtitleReload;
 
     public void playDownloadedSubtitle(BaseItemDto item, MediaSourceInfo source, int index) {
+        MediaSourceInfo playingSource = getCurrentMediaSource();
+        if (playingSource == null || !java.util.Objects.equals(playingSource.getId(), source.getId())) return;
         boolean paused = isPaused();
         TrackSelectionResolver.storeSelectedSubtitleTrack(item, source, videoQueueManager.getValue(), index);
         stop();
+        // The original queue may be immutable and still contains the pre-download streams.
+        mItems = new ArrayList<>(mItems);
+        mItems.set(mCurrentIndex, item);
         pauseAfterSubtitleReload = paused;
-        play(mCurrentPosition, index);
+        play(mCurrentPosition, index, source);
     }
 
     public void play(long position) {
@@ -407,6 +413,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     protected void play(long position, @Nullable Integer forcedSubtitleIndex) {
+        play(position, forcedSubtitleIndex, null);
+    }
+
+    private void play(long position, @Nullable Integer forcedSubtitleIndex, @Nullable MediaSourceInfo selectedSource) {
         String forcedAudioLanguage = videoQueueManager.getValue().getLastPlayedAudioLanguageIsoCode();
         Timber.i("Play called from state: %s with pos: %d, sub index: %d and forced audio: %s", mPlaybackState, position, forcedSubtitleIndex, forcedAudioLanguage);
 
@@ -497,9 +507,12 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // undo setting mSeekPosition for liveTV
                 if (isLiveTv) mSeekPosition = -1;
 
-                VideoOptions internalOptions = buildExoPlayerOptions(forcedSubtitleIndex, item);
+                VideoOptions internalOptions = buildExoPlayerOptions(forcedSubtitleIndex, item,
+                        selectedSource != null ? selectedSource : getCurrentMediaSource());
 
-                playInternal(getCurrentlyPlayingItem(), position, internalOptions, forcedSubtitleIndex);
+                // A download's index is for the request. Match its filename again in PlaybackInfo.
+                playInternal(getCurrentlyPlayingItem(), position, internalOptions,
+                        selectedSource == null ? forcedSubtitleIndex : null);
                 mPlaybackState = PlaybackState.BUFFERING;
                 mFragment.setPlayPauseActionState(0);
                 mFragment.setCurrentTime(position);
@@ -515,7 +528,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     @NonNull
     private VideoOptions buildExoPlayerOptions(
             @Nullable Integer forcedSubtitleIndex,
-            BaseItemDto item) {
+            BaseItemDto item,
+            @Nullable MediaSourceInfo currentMediaSource) {
         VideoOptions internalOptions = new VideoOptions();
         internalOptions.setItemId(item.getId());
         internalOptions.setMediaSources(item.getMediaSources());
@@ -526,8 +540,6 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             internalOptions.setSubtitleStreamIndex(mCurrentOptions.getSubtitleStreamIndex());
             internalOptions.setAudioStreamIndex(mCurrentOptions.getAudioStreamIndex());
         }
-
-        MediaSourceInfo currentMediaSource = getCurrentMediaSource();
 
         // Check for stored track selections from detail screen
         Integer storedAudioIndex = TrackSelectionResolver.resolvePlaybackAudioStreamIndex(item, currentMediaSource, videoQueueManager.getValue());

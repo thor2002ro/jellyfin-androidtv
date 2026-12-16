@@ -17,12 +17,6 @@
         android:textSize="16sp"
         android:textAppearance="?android:attr/textAppearanceMedium" />
 
-    <Button
-        android:id="@+id/existing_subtitles"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:visibility="gone" />
-
     <LinearLayout
         android:id="@+id/search_controls"
         android:layout_width="match_parent"

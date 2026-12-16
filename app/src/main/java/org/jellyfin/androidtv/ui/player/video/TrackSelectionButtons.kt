@@ -203,10 +203,14 @@ fun SubtitleTrackButton(
 						isSelected = false,
 						onClick = {
 							expanded = false
-							SubtitleDownload(context, owner, item, currentEntry.mediaSourceId) { updated, source, index ->
-								if (playbackManager.queue.entry.value !== currentEntry) return@SubtitleDownload
+							val sourceId = currentEntry.mediaSourceId
+							SubtitleDownload(context, owner, item, sourceId) { updated, source, index ->
+								if (playbackManager.queue.entry.value !== currentEntry ||
+									currentEntry.baseItem?.id != updated.id || currentEntry.mediaSourceId != sourceId
+								) return@SubtitleDownload
 								currentEntry.baseItem = updated
 								if (index == null) return@SubtitleDownload
+								currentEntry.mediaSourceId = source.id
 								TrackSelectionResolver.storeSelectedSubtitleTrack(updated, source, videoQueueManager, index)
 								playbackManager.getService<PlaySessionService>()?.setSelectedStreamIndexes(subtitleStreamIndex = index)
 								reloadCurrentMediaStreamAfterTrackSelection(playbackManager, owner.lifecycleScope) {

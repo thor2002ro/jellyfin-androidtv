@@ -1080,18 +1080,6 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             addTrackSelectionButtons(buttonSize);
         }
 
-        if (mBaseItem.getType() == BaseItemKind.EPISODE && mBaseItem.getSeriesId() != null) {
-            goToSeriesButton = TextUnderButton.create(requireContext(), R.drawable.ic_grid, buttonSize, 0, getString(R.string.lbl_goto_series), new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    gotoSeries();
-                }
-            });
-            mDetailsOverviewRow.addAction(goToSeriesButton);
-        }
-
-        boolean deletableItem = false;
-        UserDto currentUser = KoinJavaComponent.<UserRepository>get(UserRepository.class).getCurrentUser().getValue();
         if (SubtitleDownload.allowed(mBaseItem)) {
             mDetailsOverviewRow.addAction(TextUnderButton.create(requireContext(), R.drawable.ic_download_subtitle,
                     buttonSize, 2, getString(R.string.subtitle_download_action), v -> {
@@ -1110,6 +1098,19 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                                 }).show();
                     }));
         }
+
+        if (mBaseItem.getType() == BaseItemKind.EPISODE && mBaseItem.getSeriesId() != null) {
+            goToSeriesButton = TextUnderButton.create(requireContext(), R.drawable.ic_grid, buttonSize, 0, getString(R.string.lbl_goto_series), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    gotoSeries();
+                }
+            });
+            mDetailsOverviewRow.addAction(goToSeriesButton);
+        }
+
+        boolean deletableItem = false;
+        UserDto currentUser = KoinJavaComponent.<UserRepository>get(UserRepository.class).getCurrentUser().getValue();
         if (mBaseItem.getType() == BaseItemKind.RECORDING && currentUser.getPolicy().getEnableLiveTvManagement() && mBaseItem.getCanDelete() != null)
             deletableItem = mBaseItem.getCanDelete();
         else if (mBaseItem.getCanDelete() != null) deletableItem = mBaseItem.getCanDelete();

@@ -9,6 +9,10 @@ import org.jellyfin.androidtv.util.apiclient.isAutoTranslatedSubtitle
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
 
+private fun MediaStream.externalSubtitleFilename(): String? =
+	path?.takeIf { type == MediaStreamType.SUBTITLE && isExternal && !it.contains("://") }
+		?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf(String::isNotBlank)
+
 /** Track identity survives different stream ordering and missing tracks in other episodes. */
 @Serializable
 data class TrackChoice(
@@ -23,11 +27,15 @@ data class TrackChoice(
 	val autoTranslated: Boolean = false,
 	val subtitleScript: String? = null,
 	val preparedSourceId: String? = null,
+	val externalFilename: String? = null,
 ) {
 	internal val isAutoTranslatedChoice: Boolean
 		get() = autoTranslated || title?.endsWith(" (Auto-translated)", ignoreCase = true) == true
 
 	fun match(streams: List<MediaStream>, sameItem: Boolean, preferredIndex: Int? = null): MediaStream? {
+		if (sameItem && externalFilename != null) {
+			streams.singleOrNull { it.externalSubtitleFilename() == externalFilename }?.let { return it }
+		}
 		val candidates = streams.filter { stream ->
 			matchesLanguage(stream) && stream.isForced == forced
 		}
@@ -82,6 +90,7 @@ data class TrackChoice(
 			hearingImpaired = stream.isHearingImpaired,
 			original = stream.isOriginal,
 			channels = stream.channels,
+			externalFilename = stream.externalSubtitleFilename(),
 			autoTranslated = stream.isAutoTranslatedSubtitle(),
 			subtitleScript = stream.takeIf { it.isAutoTranslatedSubtitle() }?.autoTranslatedSubtitleScript(),
 		)
