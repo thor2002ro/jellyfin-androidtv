@@ -1,0 +1,38 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="48dp"
+    android:gravity="center_vertical"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="6dp"
+    android:background="@drawable/subtitle_result_focus">
+
+    <TextView
+        android:id="@+id/track_check"
+        android:layout_width="30dp"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:text="✓"
+        android:textColor="?attr/controlIconForegroundActive"
+        android:textSize="20sp" />
+
+    <TextView
+        android:id="@android:id/text1"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginEnd="8dp"
+        android:textColor="?attr/headerTextColor"
+        android:textSize="16sp" />
+
+    <TextView
+        android:id="@+id/flags"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:maxWidth="240dp"
+        android:background="@drawable/subtitle_badge"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="2dp"
+        android:textColor="?attr/headerTextColor"
+        android:textSize="13sp" />
+</LinearLayout>

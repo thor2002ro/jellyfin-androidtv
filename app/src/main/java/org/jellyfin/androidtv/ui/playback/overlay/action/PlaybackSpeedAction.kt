@@ -1,9 +1,9 @@
 package org.jellyfin.androidtv.ui.playback.overlay.action
 
 import android.content.Context
-import android.view.Gravity
 import android.view.View
-import android.widget.PopupMenu
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.TvPicker
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.playback.PlaybackController
 import org.jellyfin.androidtv.ui.playback.VideoSpeedController
@@ -18,7 +18,7 @@ class PlaybackSpeedAction(
 ) : CustomAction(context, customPlaybackTransportControlGlue) {
 	private val speedController = VideoSpeedController(playbackController)
 	private val speeds = VideoSpeedController.SpeedSteps.entries.toTypedArray()
-	private var popup: PopupMenu? = null
+	private var popup: AlertDialog? = null
 
 	init {
 		initializeWithIcon(R.drawable.ic_playback_speed)
@@ -30,35 +30,16 @@ class PlaybackSpeedAction(
 		context: Context,
 		view: View,
 	) {
-		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
 		dismissPopup()
-		popup = populateMenu(context, view, speedController)
-
+		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
+		val labels = speeds.map { String.format(Locale.US, "%.2fx", it.speed) }
+		popup = TvPicker.show(context, R.string.lbl_playback_speed, labels, speeds.indexOf(speedController.currentSpeed)) {
+			speedController.currentSpeed = speeds[it]
+		}
 		popup?.setOnDismissListener {
 			videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
 			popup = null
 		}
-
-		popup?.setOnMenuItemClickListener { menuItem ->
-			speedController.currentSpeed = speeds[menuItem.itemId]
-			true
-		}
-
-		popup?.show()
-	}
-
-	private fun populateMenu(
-		context: Context,
-		view: View,
-		speedController: VideoSpeedController
-	) = PopupMenu(context, view, Gravity.END).apply {
-		speeds.forEachIndexed { i, selected ->
-			// Since this is purely numeric data, coerce to en_us to keep the linter happy
-			menu.add(0, i, i, String.format(Locale.US, "%.2fx", selected.speed))
-		}
-
-		menu.setGroupCheckable(0, true, true)
-		menu.getItem(speeds.indexOf(speedController.currentSpeed)).isChecked = true
 	}
 
 	fun dismissPopup() {

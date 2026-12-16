@@ -2,7 +2,7 @@ package org.jellyfin.androidtv.ui.playback;
 
 import static org.koin.java.KoinJavaComponent.inject;
 
-import android.app.AlertDialog;
+import org.jellyfin.androidtv.util.TvDialogBuilder;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Bundle;
@@ -1139,14 +1139,14 @@ public class CustomPlaybackOverlayFragment extends Fragment implements View.OnKe
             if (program.getTimerId() != null) {
                 // cancel
                 if (program.getSeriesTimerId() != null) {
-                    new AlertDialog.Builder(requireContext())
+                    new TvDialogBuilder(requireContext())
                             .setTitle(R.string.lbl_cancel_recording)
                             .setMessage(R.string.msg_cancel_entire_series)
                             .setPositiveButton(R.string.lbl_cancel_series, (dialog, which) -> cancelRecording(program, true))
                             .setNegativeButton(R.string.just_one, (dialog, which) -> cancelRecording(program, false))
                             .show();
                 } else {
-                    new AlertDialog.Builder(requireContext())
+                    new TvDialogBuilder(requireContext())
                             .setTitle(R.string.lbl_cancel_recording)
                             .setPositiveButton(R.string.lbl_yes, (dialog, which) -> cancelRecording(program, false))
                             .setNegativeButton(R.string.lbl_no, null)
@@ -1154,7 +1154,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements View.OnKe
                 }
             } else {
                 if (Utils.isTrue(program.isSeries())) {
-                    new AlertDialog.Builder(requireContext())
+                    new TvDialogBuilder(requireContext())
                             .setTitle(R.string.lbl_record_series)
                             .setMessage(R.string.msg_record_entire_series)
                             .setPositiveButton(R.string.lbl_record_series, (dialog, which) -> CustomPlaybackOverlayFragmentHelperKt.recordProgram(this, program, true))

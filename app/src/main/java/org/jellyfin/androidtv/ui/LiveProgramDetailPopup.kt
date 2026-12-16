@@ -1,6 +1,6 @@
 package org.jellyfin.androidtv.ui
 
-import android.app.AlertDialog
+import org.jellyfin.androidtv.util.TvDialogBuilder
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -144,7 +144,7 @@ class LiveProgramDetailPopup(
 					if (program.seriesTimerId != null) {
 						val cancel = addButton(buttonRow, R.string.lbl_cancel_series, R.drawable.ic_record_series_red, tintIcon = false)
 						cancel.setOnClickListener {
-							AlertDialog.Builder(mContext)
+							TvDialogBuilder(mContext)
 								.setTitle(mContext.resources.getString(R.string.lbl_cancel_series))
 								.setMessage(mContext.resources.getString(R.string.msg_cancel_entire_series))
 								.setNegativeButton(R.string.lbl_no, null)

@@ -1,0 +1,16 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="?attr/controlIconForegroundActive" />
+            <corners android:radius="?attr/buttonRounding" />
+        </shape>
+    </item>
+    <!-- Keep light text readable on bright accents. -->
+    <item>
+        <shape>
+            <solid android:color="#66000000" />
+            <stroke android:width="2dp" android:color="?attr/controlIconForegroundActive" />
+            <corners android:radius="?attr/buttonRounding" />
+        </shape>
+    </item>
+</layer-list>

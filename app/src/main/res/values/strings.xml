@@ -50,6 +50,9 @@
     <string name="subtitle_download_pending">No new track confirmed yet. Check the subtitle selector before downloading again.</string>
     <string name="subtitle_download_count">%1$d downloads</string>
     <string name="subtitle_download_forced">Forced</string>
+    <string name="subtitle_track_external">External</string>
+    <string name="subtitle_track_default">Default</string>
+    <string name="subtitle_track_number">Track %1$d</string>
     <string name="subtitle_download_ai">AI translated</string>
     <string name="subtitle_download_machine">Machine translated</string>
     <string name="subtitle_download_reload_error">Could not reload playback with the new subtitle.</string>

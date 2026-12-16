@@ -4,7 +4,7 @@ import static org.koin.java.KoinJavaComponent.get;
 import static org.koin.java.KoinJavaComponent.inject;
 import static org.jellyfin.androidtv.preference.ExoPlayerUserPreferencesKt.getPreferExoPlayerFfmpeg;
 
-import android.app.AlertDialog;
+import org.jellyfin.androidtv.util.TvDialogBuilder;
 import android.content.DialogInterface;
 import android.os.Handler;
 import android.view.Display;
@@ -468,7 +468,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // make sure item isn't missing
                 if (item.getLocationType() == LocationType.VIRTUAL) {
                     if (hasNextItem()) {
-                        new AlertDialog.Builder(mFragment.getContext())
+                        new TvDialogBuilder(mFragment.getContext())
                                 .setTitle(R.string.episode_missing)
                                 .setMessage(R.string.episode_missing_message)
                                 .setPositiveButton(R.string.lbl_yes, new DialogInterface.OnClickListener() {
@@ -483,10 +483,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                                         mFragment.closePlayer();
                                     }
                                 })
-                                .create()
                                 .show();
                     } else {
-                        new AlertDialog.Builder(mFragment.getContext())
+                        new TvDialogBuilder(mFragment.getContext())
                                 .setTitle(R.string.episode_missing)
                                 .setMessage(R.string.episode_missing_message_2)
                                 .setPositiveButton(R.string.lbl_ok, new DialogInterface.OnClickListener() {
@@ -495,7 +494,6 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                                         mFragment.closePlayer();
                                     }
                                 })
-                                .create()
                                 .show();
                     }
                     return;

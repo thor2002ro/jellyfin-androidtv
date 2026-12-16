@@ -10,6 +10,7 @@ import android.widget.ArrayAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.styleTvDialog
 import androidx.core.view.isVisible
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -108,8 +109,7 @@ class SubtitleDownload(
 			if (active && latest != null) onRefresh(latest, latest.source(), selectedIndex)
 		}
 		dialog.show()
-		val screen = dialog.context.resources.displayMetrics
-		dialog.window?.setLayout((screen.widthPixels * 0.82).toInt(), (screen.heightPixels * 0.9).toInt())
+		dialog.styleTvDialog(0.82, 0.9, ui.searchSubtitles)
 		runRequest(R.string.subtitle_download_loading, R.string.subtitle_download_loading_error) {
 			val current = api.libraryApi.getItem(item.id).content
 			val source = current.source()

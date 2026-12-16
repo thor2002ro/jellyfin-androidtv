@@ -85,7 +85,7 @@
                 android:textSize="16sp"
                 android:layout_marginTop="5sp" />
 
-            <Spinner
+            <org.jellyfin.androidtv.util.TvPickerSpinner
                 android:layout_width="140dp"
                 android:layout_height="wrap_content"
                 android:id="@+id/prePadding"
@@ -113,7 +113,7 @@
                 android:layout_alignParentStart="true"
                 android:layout_marginTop="5sp" />
 
-            <Spinner
+            <org.jellyfin.androidtv.util.TvPickerSpinner
                 android:layout_width="140sp"
                 android:layout_height="wrap_content"
                 android:id="@+id/postPadding"

@@ -1,20 +1,19 @@
 package org.jellyfin.androidtv.ui.playback.overlay.action
 
 import android.content.Context
-import android.view.Gravity
 import android.view.View
-import android.widget.PopupMenu
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.TrackSelectionHelper
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.playback.PlaybackController
 import org.jellyfin.androidtv.ui.playback.overlay.CustomPlaybackTransportControlGlue
 import org.jellyfin.androidtv.ui.playback.overlay.VideoPlayerAdapter
-import org.jellyfin.androidtv.util.withoutUndeterminedLanguagePrefix
 
 class SelectAudioAction(
 	context: Context,
 	customPlaybackTransportControlGlue: CustomPlaybackTransportControlGlue,
 ) : CustomAction(context, customPlaybackTransportControlGlue) {
-	private var popup: PopupMenu? = null
+	private var popup: AlertDialog? = null
 
 	init {
 		initializeWithIcon(R.drawable.ic_select_audio)
@@ -26,34 +25,17 @@ class SelectAudioAction(
 		context: Context,
 		view: View,
 	) {
-		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
-		val audioTracks = playbackController.currentStreamInfo?.selectableAudioStreams ?: return
-		val currentAudioIndex = playbackController.audioStreamIndex
-
+		val tracks = playbackController.currentStreamInfo?.selectableAudioStreams?.toList().orEmpty()
+		if (tracks.isEmpty()) return
 		dismissPopup()
-		popup = PopupMenu(context, view, Gravity.END).apply {
-			with(menu) {
-				for (track in audioTracks) {
-					val label = track.displayTitle.withoutUndeterminedLanguagePrefix()
-						?: track.title.withoutUndeterminedLanguagePrefix()
-						?: "Track ${track.index}"
-					add(0, track.index, track.index, label).apply {
-						isChecked = currentAudioIndex == track.index
-					}
-				}
-				setGroupCheckable(0, true, false)
-			}
-
-			setOnDismissListener {
-				videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
-				popup = null
-			}
-			setOnMenuItemClickListener { item ->
-				playbackController.switchAudioStream(item.itemId)
-				true
-			}
+		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
+		popup = TrackSelectionHelper.showAudioPicker(context, tracks, playbackController.audioStreamIndex) {
+			playbackController.switchAudioStream(it)
 		}
-		popup?.show()
+		popup?.setOnDismissListener {
+			videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
+			popup = null
+		}
 	}
 
 	fun dismissPopup() {

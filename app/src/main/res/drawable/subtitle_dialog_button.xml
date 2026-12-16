@@ -1,0 +1,11 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false" android:drawable="@color/button_default_disabled_background" />
+    <item android:state_focused="true" android:drawable="@drawable/subtitle_row_highlight" />
+    <item android:state_pressed="true" android:drawable="@drawable/subtitle_row_highlight" />
+    <item>
+        <shape>
+            <solid android:color="?attr/buttonDefaultNormalBackground" />
+            <corners android:radius="?attr/buttonRounding" />
+        </shape>
+    </item>
+</selector>

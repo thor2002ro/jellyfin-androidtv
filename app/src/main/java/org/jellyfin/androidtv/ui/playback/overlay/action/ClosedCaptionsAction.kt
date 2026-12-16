@@ -1,9 +1,9 @@
 package org.jellyfin.androidtv.ui.playback.overlay.action
 
 import android.content.Context
-import android.view.Gravity
 import android.view.View
-import android.widget.PopupMenu
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.TrackSelectionHelper
 import android.widget.Toast
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.itemdetail.SubtitleDownload
@@ -11,20 +11,13 @@ import org.jellyfin.androidtv.ui.playback.PlaybackController
 import org.jellyfin.androidtv.ui.playback.overlay.CustomPlaybackTransportControlGlue
 import org.jellyfin.androidtv.ui.playback.overlay.VideoPlayerAdapter
 import org.jellyfin.androidtv.ui.playback.setSubtitleIndex
-import org.jellyfin.androidtv.util.withoutUndeterminedLanguagePrefix
-import org.jellyfin.sdk.model.api.MediaStreamType
 import timber.log.Timber
 
 class ClosedCaptionsAction(
 	context: Context,
 	customPlaybackTransportControlGlue: CustomPlaybackTransportControlGlue,
 ) : CustomAction(context, customPlaybackTransportControlGlue) {
-	companion object {
-		private const val ITEM_SET_OFFSET = Int.MIN_VALUE
-		private const val ITEM_DOWNLOAD = Int.MIN_VALUE + 1
-	}
-
-	private var popup: PopupMenu? = null
+	private var popup: AlertDialog? = null
 	private val subtitleOffsetPopup = SubtitleOffsetPopup(context)
 
 	init {
@@ -45,66 +38,38 @@ class ClosedCaptionsAction(
 			return
 		}
 
-		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
 		removePopup()
-		var openingSubtitleOffsetPopup = false
+		val source = playbackController.currentMediaSource ?: return
 		val video = playbackController.getCurrentlyPlayingItem()
-		popup = PopupMenu(context, view, Gravity.END).apply {
-			with(menu) {
-				var order = 0
-				if (SubtitleDownload.allowed(video)) {
-					add(1, ITEM_DOWNLOAD, order++, context.getString(R.string.subtitle_download_action))
-				}
-
-				if (videoPlayerAdapter.hasTimingAdjustableSubtitle()) {
-					add(1, ITEM_SET_OFFSET, order++, context.getString(R.string.lbl_subtitle_offset))
-				}
-
-				add(0, -1, order++, context.getString(R.string.lbl_none)).apply {
-					isChecked = playbackController.subtitleStreamIndex == -1
-				}
-
-				for (sub in playbackController.currentMediaSource.mediaStreams.orEmpty()) {
-					if (sub.type != MediaStreamType.SUBTITLE) continue
-
-					val label = sub.displayTitle.withoutUndeterminedLanguagePrefix()
-						?: sub.title.withoutUndeterminedLanguagePrefix()
-						?: "Track ${sub.index}"
-					add(0, sub.index, order++, label).apply {
-						isChecked = sub.index == playbackController.subtitleStreamIndex
+		val download: ((AlertDialog) -> Unit)? = if (video != null && SubtitleDownload.allowed(video)) {
+			{ picker ->
+				val fragment = playbackController.fragment
+				SubtitleDownload(context, fragment.viewLifecycleOwner, video, source.id) { updated, refreshed, index ->
+					picker.dismiss()
+					if (index != null && playbackController.getCurrentlyPlayingItem()?.id == video.id) {
+						playbackController.playDownloadedSubtitle(updated, refreshed, index)
 					}
-				}
-
-				setGroupCheckable(0, true, false)
+				}.show()
 			}
-			setOnDismissListener {
-				if (!openingSubtitleOffsetPopup) {
-					videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
-				}
-				popup = null
-			}
-			setOnMenuItemClickListener { item ->
-				if (item.itemId == ITEM_DOWNLOAD && video != null) {
-					val fragment = playbackController.fragment
-					SubtitleDownload(context, fragment.viewLifecycleOwner, video, playbackController.currentMediaSource.id) { updated, source, index ->
-						if (index != null && playbackController.getCurrentlyPlayingItem()?.id == video.id) {
-							playbackController.playDownloadedSubtitle(updated, source, index)
-						}
-					}.show()
-					true
-				} else if (item.itemId == ITEM_SET_OFFSET) {
-					openingSubtitleOffsetPopup = true
-					view.post {
-						subtitleOffsetPopup.show(playbackController, videoPlayerAdapter)
-					}
-					false
-				} else {
-					playbackController.setSubtitleIndex(item.itemId)
-					true
-				}
-			}
+		} else null
+		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
+		var openingOffset = false
+		val offset = R.string.lbl_subtitle_offset.takeIf { videoPlayerAdapter.hasTimingAdjustableSubtitle() }
+		val dialog = TrackSelectionHelper.showSubtitleTrackSelection(context, source,
+			playbackController.subtitleStreamIndex, download, offset) { index, _ ->
+			playbackController.setSubtitleIndex(index ?: -1)
+			false
 		}
-		popup?.show()
+		popup = dialog
+		if (offset != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+			openingOffset = true
+			dialog.dismiss()
+			view.post { subtitleOffsetPopup.show(playbackController, videoPlayerAdapter) }
+		}
+		popup?.setOnDismissListener {
+			if (!openingOffset) videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
+			popup = null
+		}
 	}
 
 	fun removePopup() {
