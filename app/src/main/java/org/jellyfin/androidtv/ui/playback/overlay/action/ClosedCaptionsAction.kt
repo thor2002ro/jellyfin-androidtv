@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.PopupMenu
 import android.widget.Toast
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.ui.itemdetail.SubtitleDownload
 import org.jellyfin.androidtv.ui.playback.PlaybackController
 import org.jellyfin.androidtv.ui.playback.overlay.CustomPlaybackTransportControlGlue
 import org.jellyfin.androidtv.ui.playback.overlay.VideoPlayerAdapter
@@ -20,6 +21,7 @@ class ClosedCaptionsAction(
 ) : CustomAction(context, customPlaybackTransportControlGlue) {
 	companion object {
 		private const val ITEM_SET_OFFSET = Int.MIN_VALUE
+		private const val ITEM_DOWNLOAD = Int.MIN_VALUE + 1
 	}
 
 	private var popup: PopupMenu? = null
@@ -46,9 +48,13 @@ class ClosedCaptionsAction(
 		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
 		removePopup()
 		var openingSubtitleOffsetPopup = false
+		val video = playbackController.getCurrentlyPlayingItem()
 		popup = PopupMenu(context, view, Gravity.END).apply {
 			with(menu) {
 				var order = 0
+				if (SubtitleDownload.allowed(video)) {
+					add(1, ITEM_DOWNLOAD, order++, context.getString(R.string.subtitle_download_action))
+				}
 
 				if (videoPlayerAdapter.hasTimingAdjustableSubtitle()) {
 					add(1, ITEM_SET_OFFSET, order++, context.getString(R.string.lbl_subtitle_offset))
@@ -78,7 +84,15 @@ class ClosedCaptionsAction(
 				popup = null
 			}
 			setOnMenuItemClickListener { item ->
-				if (item.itemId == ITEM_SET_OFFSET) {
+				if (item.itemId == ITEM_DOWNLOAD && video != null) {
+					val fragment = playbackController.fragment
+					SubtitleDownload(context, fragment.viewLifecycleOwner, video, playbackController.currentMediaSource.id) { updated, source, index ->
+						if (index != null && playbackController.getCurrentlyPlayingItem()?.id == video.id) {
+							playbackController.playDownloadedSubtitle(updated, source, index)
+						}
+					}.show()
+					true
+				} else if (item.itemId == ITEM_SET_OFFSET) {
 					openingSubtitleOffsetPopup = true
 					view.post {
 						subtitleOffsetPopup.show(playbackController, videoPlayerAdapter)

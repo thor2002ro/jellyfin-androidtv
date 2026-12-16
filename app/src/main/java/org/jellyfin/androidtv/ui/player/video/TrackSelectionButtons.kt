@@ -21,6 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import android.widget.Toast
+import org.jellyfin.androidtv.ui.itemdetail.SubtitleDownload
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -160,7 +165,13 @@ fun SubtitleTrackButton(
 		if (!subtitleTimingOffsetSupported) offsetControlsExpanded = false
 	}
 
-	if (availableTracks.isEmpty()) return
+	val entry by playbackManager.queue.entry.collectAsState()
+	val currentEntry = entry
+	val item = currentEntry?.baseItem
+	val canDownload = SubtitleDownload.allowed(item)
+	if (availableTracks.isEmpty() && !canDownload) return
+	val context = LocalContext.current
+	val owner = LocalLifecycleOwner.current
 
 	Box {
 		val tooltip = stringResource(R.string.lbl_subtitle_track)
@@ -186,6 +197,25 @@ fun SubtitleTrackButton(
 			icon = icon,
 			showNoneOption = true,
 			beforeTracks = {
+				if (canDownload && item != null && currentEntry != null) {
+					PlayerSelectionItem(
+						label = stringResource(R.string.subtitle_download_action),
+						isSelected = false,
+						onClick = {
+							expanded = false
+							SubtitleDownload(context, owner, item, currentEntry.mediaSourceId) { updated, source, index ->
+								if (playbackManager.queue.entry.value !== currentEntry) return@SubtitleDownload
+								currentEntry.baseItem = updated
+								if (index == null) return@SubtitleDownload
+								TrackSelectionResolver.storeSelectedSubtitleTrack(updated, source, videoQueueManager, index)
+								playbackManager.getService<PlaySessionService>()?.setSelectedStreamIndexes(subtitleStreamIndex = index)
+								reloadCurrentMediaStreamAfterTrackSelection(playbackManager, owner.lifecycleScope) {
+									Toast.makeText(context, R.string.subtitle_download_reload_error, Toast.LENGTH_LONG).show()
+								}
+							}.show()
+						},
+					)
+				}
 				if (hasOffsetCapableSubtitle) {
 					SubtitleOffsetTrackItem(
 						playbackManager = playbackManager,
@@ -256,6 +286,7 @@ private fun BaseItemDto.findMediaSource(mediaSourceId: String?) = mediaSources
 private fun reloadCurrentMediaStreamAfterTrackSelection(
 	playbackManager: PlaybackManager,
 	coroutineScope: CoroutineScope,
+	onFailure: () -> Unit = {},
 ) {
 	val isLiveTv = playbackManager.queue.entry.value?.baseItem?.isLiveTv() == true
 	val position = playbackManager.state.positionInfo.active.takeUnless { isLiveTv }
@@ -267,11 +298,15 @@ private fun reloadCurrentMediaStreamAfterTrackSelection(
 				position = position,
 				playWhenReady = playWhenReady,
 			)
-			if (!reloaded) Timber.w("Unable to reload stream after track selection")
+			if (!reloaded) {
+				Timber.w("Unable to reload stream after track selection")
+				onFailure()
+			}
 		} catch (error: CancellationException) {
 			throw error
 		} catch (error: Exception) {
 			Timber.e(error, "Failed to reload stream after track selection")
+			onFailure()
 		}
 	}
 }

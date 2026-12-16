@@ -1092,6 +1092,24 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
         boolean deletableItem = false;
         UserDto currentUser = KoinJavaComponent.<UserRepository>get(UserRepository.class).getCurrentUser().getValue();
+        if (SubtitleDownload.allowed(mBaseItem)) {
+            mDetailsOverviewRow.addAction(TextUnderButton.create(requireContext(), R.drawable.ic_download_subtitle,
+                    buttonSize, 2, getString(R.string.subtitle_download_action), v -> {
+                        String sourceId = mBaseItem.getMediaSources() == null || mBaseItem.getMediaSources().isEmpty()
+                                ? null : mBaseItem.getMediaSources().get(0).getId();
+                        new SubtitleDownload(requireContext(), getViewLifecycleOwner(), mBaseItem, sourceId,
+                                (updated, source, index) -> {
+                                    if (!updated.getId().equals(mBaseItem.getId())) return kotlin.Unit.INSTANCE;
+                                    if (index != null) {
+                                        MediaStream selected = TrackSelectionResolver.storeSelectedSubtitleTrack(
+                                                updated, source, videoQueueManager.getValue(), index);
+                                        FullDetailsFragmentHelperKt.saveSubtitleTrackSelectionToServer(this, selected);
+                                    }
+                                    setBaseItem(updated);
+                                    return kotlin.Unit.INSTANCE;
+                                }).show();
+                    }));
+        }
         if (mBaseItem.getType() == BaseItemKind.RECORDING && currentUser.getPolicy().getEnableLiveTvManagement() && mBaseItem.getCanDelete() != null)
             deletableItem = mBaseItem.getCanDelete();
         else if (mBaseItem.getCanDelete() != null) deletableItem = mBaseItem.getCanDelete();
