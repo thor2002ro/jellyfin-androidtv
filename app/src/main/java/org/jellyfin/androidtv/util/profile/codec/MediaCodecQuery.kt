@@ -70,25 +70,33 @@ class MediaCodecQuery(
 	}
 
 	fun getMaxResolution(mime: String): Size {
-		val hardwareResolutions = mutableListOf<Size>()
-		val softwareResolutions = mutableListOf<Size>()
-
-		for (info in decoderInfos()) {
-			val capabilities = getCapabilitiesOrNull(info, mime)?.videoCapabilities ?: continue
-			val width = capabilities.supportedWidths?.upper ?: continue
-			val height = capabilities.supportedHeights?.upper ?: continue
-			if (width <= 0 || height <= 0) continue
-
-			val resolutions = if (info.isSoftwareCodec) softwareResolutions else hardwareResolutions
-			resolutions.add(Size(width, height))
+		// Software decoders can advertise sizes beyond the hardware decoder used for playback.
+		val hardware = maxResolution(mime, hardwareOnly = true)
+		val (maxWidth, maxHeight) = if (hardware.first > 0 && hardware.second > 0) {
+			hardware
+		} else {
+			maxResolution(mime, hardwareOnly = false)
 		}
-
-		val resolutions = hardwareResolutions.ifEmpty { softwareResolutions }
-		val maxWidth = resolutions.maxOfOrNull { it.width } ?: 0
-		val maxHeight = resolutions.maxOfOrNull { it.height } ?: 0
 
 		Timber.d("Computed max resolution for %s: %dx%d", mime, maxWidth, maxHeight)
 		return Size(maxWidth, maxHeight)
+	}
+
+	private fun maxResolution(mime: String, hardwareOnly: Boolean): Pair<Int, Int> {
+		val resolutions = decoderInfos()
+			.filter { !hardwareOnly || !it.isSoftwareCodec }
+			.mapNotNull { info -> getCapabilitiesOrNull(info, mime)?.videoCapabilities }
+			.mapNotNull { vc ->
+				val w = vc.supportedWidths?.upper ?: return@mapNotNull null
+				val h = vc.supportedHeights?.upper ?: return@mapNotNull null
+				(w to h).takeIf { w > 0 && h > 0 }
+			}
+			.toList()
+
+		val maxWidth = resolutions.maxOfOrNull { it.first } ?: 0
+		val maxHeight = resolutions.maxOfOrNull { it.second } ?: 0
+
+		return maxWidth to maxHeight
 	}
 
 	fun supportsMultiInstance(mime: String): Boolean =
