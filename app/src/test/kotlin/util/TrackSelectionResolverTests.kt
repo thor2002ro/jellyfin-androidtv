@@ -14,6 +14,19 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 import java.util.UUID
 
 class TrackSelectionResolverTests : FunSpec({
+	test("downloaded subtitle follows its filename when another track takes its index") {
+		val item = item()
+		val queue = VideoQueueManager()
+		val download = stream(7, "eng").copy(isExternal = true, path = "/video/movie.eng.2.srt")
+		val old = download.copy(index = 6, path = "/video/movie.eng.srt")
+		TrackSelectionResolver.storeSelectedSubtitleTrack(item, source(old, download), queue, 7)
+
+		val reordered = source(old.copy(index = 7), download.copy(index = 5))
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, reordered, queue) shouldBe 5
+		val cleaned = source(stream(7, "eng"), download.copy(index = 6))
+		TrackSelectionResolver.resolvePlaybackSubtitleStreamIndex(item, cleaned, queue, usePreparedIndex = true) shouldBe 6
+	}
+
 	test("auto-translated selection follows the saved translation after its index, codec and title change") {
 		val item = item()
 		val queue = VideoQueueManager()

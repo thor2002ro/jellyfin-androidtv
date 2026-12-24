@@ -31,7 +31,7 @@
     <string name="lbl_genres">Genres</string>
     <string name="lbl_search">Search</string>
     <string name="subtitle_download_action">Download subtitles</string>
-    <string name="subtitle_compare_names">Video\n%1$s\n\nSubtitle\n%2$s\n\n%3$s</string>
+    <string name="subtitle_download_cleanup_failed">Subtitle downloaded. Older subtitles may still be present.</string>
     <string name="subtitle_name_unavailable">Provider did not supply a subtitle filename</string>
     <string name="subtitle_video_name_unavailable">Video filename unavailable (%1$s)</string>
     <string name="subtitle_download_language">Subtitle language</string>
@@ -47,9 +47,7 @@
     <string name="subtitle_download_search_error">Search failed. Check the connection and subtitle providers.</string>
     <string name="subtitle_download_failed">Download failed. Check the provider and server logs.</string>
     <string name="subtitle_download_checking">Waiting for Jellyfin to list the subtitle…</string>
-    <string name="subtitle_download_pending">No new track confirmed yet. Check existing subtitles before downloading again.</string>
-    <string name="subtitle_download_existing">Existing external subtitles (%1$d)</string>
-    <string name="subtitle_download_use">Select a new subtitle to use it</string>
+    <string name="subtitle_download_pending">No new track confirmed yet. Check the subtitle selector before downloading again.</string>
     <string name="subtitle_download_count">%1$d downloads</string>
     <string name="subtitle_download_forced">Forced</string>
     <string name="subtitle_download_ai">AI translated</string>
