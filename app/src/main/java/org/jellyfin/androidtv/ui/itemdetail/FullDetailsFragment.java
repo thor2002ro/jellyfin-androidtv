@@ -2,19 +2,17 @@ package org.jellyfin.androidtv.ui.itemdetail;
 
 import static org.koin.java.KoinJavaComponent.inject;
 
-import android.app.AlertDialog;
+import org.jellyfin.androidtv.util.TvDialogBuilder;
+import org.jellyfin.androidtv.util.TvPicker;
 import android.content.DialogInterface;
 import android.graphics.Point;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.DisplayMetrics;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
-import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.PopupMenu;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -844,7 +842,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
     private void deleteItem() {
         Timber.d("Showing item delete confirmation");
-        new AlertDialog.Builder(requireContext())
+        new TvDialogBuilder(requireContext())
                 .setTitle(getString(R.string.item_delete_confirm_title))
                 .setMessage(getString(R.string.item_delete_confirm_message))
                 .setNegativeButton(R.string.lbl_no, null)
@@ -937,10 +935,10 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                 mDetailsOverviewRow.addAction(imix);
             }
         }
-        //Video versions button
         List<MediaSourceInfo> mediaSources = mDetailsOverviewRow.getItem().getMediaSources();
         if (mediaSources != null && mediaSources.size() > 1) {
-            mVersionsButton = TextUnderButton.create(requireContext(), R.drawable.ic_guide, buttonSize, 0, getString(R.string.select_version), this::addVersionsMenu);
+            mVersionsButton = TextUnderButton.create(requireContext(), R.drawable.ic_guide, buttonSize, 0,
+                    getString(R.string.select_version), v -> addVersionsMenu());
             mDetailsOverviewRow.addAction(mVersionsButton);
         }
 
@@ -1011,7 +1009,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                                 return null;
                             });
                         } else {
-                            new AlertDialog.Builder(requireContext())
+                            new TvDialogBuilder(requireContext())
                                     .setTitle(getString(R.string.lbl_cancel_series))
                                     .setMessage(getString(R.string.msg_cancel_entire_series))
                                     .setNegativeButton(R.string.lbl_no, null)
@@ -1069,7 +1067,9 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             addTrackSelectionButtons(buttonSize);
         }
 
-        if (SubtitleDownload.allowed(mBaseItem)) {
+        if (SubtitleDownload.allowed(mBaseItem) && (userData == null || mProgramInfo != null
+                || mBaseItem.getMediaSources() == null || mBaseItem.getMediaSources().isEmpty()
+                || mBaseItem.getMediaSources().get(0).getMediaStreams() == null)) {
             mDetailsOverviewRow.addAction(TextUnderButton.create(requireContext(), R.drawable.ic_download_subtitle,
                     buttonSize, 2, getString(R.string.subtitle_download_action), v -> {
                         String sourceId = mBaseItem.getMediaSources() == null || mBaseItem.getMediaSources().isEmpty()
@@ -1128,7 +1128,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             TextUnderButton del = TextUnderButton.create(requireContext(), R.drawable.ic_trash, buttonSize, 0, getString(R.string.lbl_cancel_series), new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    new AlertDialog.Builder(requireContext())
+                    new TvDialogBuilder(requireContext())
                             .setTitle(R.string.lbl_delete)
                             .setMessage(getString(R.string.msg_cancel_entire_series))
                             .setPositiveButton(R.string.lbl_cancel_series, new DialogInterface.OnClickListener() {
@@ -1203,32 +1203,28 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
         }
     }
 
-    private void addVersionsMenu(View v) {
+    private void addVersionsMenu() {
         List<MediaSourceInfo> mediaSources = mDetailsOverviewRow.getItem().getMediaSources();
         if (mediaSources == null || mediaSources.size() <= 1) return;
-
-        PopupMenu menu = new PopupMenu(requireContext(), v, Gravity.END);
-
-        for (int i = 0; i < mediaSources.size(); i++) {
-            menu.getMenu().add(Menu.NONE, i, Menu.NONE, mediaSources.get(i).getName());
+        List<MediaSourceInfo> versions = new ArrayList<>(mediaSources);
+        List<String> labels = new ArrayList<>();
+        for (int i = 0; i < versions.size(); i++) {
+            String name = versions.get(i).getName();
+            labels.add(name == null || name.isEmpty() ? getString(R.string.select_version) + " " + (i + 1) : name);
         }
+        TvPicker.show(requireContext(), R.string.select_version, labels,
+                mDetailsOverviewRow.getSelectedMediaSourceIndex(), index -> {
+                FullDetailsFragmentHelperKt.getItem(FullDetailsFragment.this, UUIDSerializerKt.toUUID(versions.get(index).getId()), item -> {
+                    if (item == null) return null;
 
-        menu.getMenu().setGroupCheckable(0, true, true);
-        menu.getMenu().getItem(mDetailsOverviewRow.getSelectedMediaSourceIndex()).setChecked(true);
-        menu.setOnMenuItemClickListener(menuItem -> {
-            FullDetailsFragmentHelperKt.getItem(this, UUIDSerializerKt.toUUID(mediaSources.get(menuItem.getItemId()).getId()), item -> {
-                if (item == null) return null;
-
-                mBaseItem = item;
-                mDetailsOverviewRow.setSelectedMediaSourceIndex(menuItem.getItemId());
-                mDorPresenter.getViewHolder().setItem(mDetailsOverviewRow);
-                if (mVersionsButton != null) mVersionsButton.requestFocus();
-                return null;
+                    mBaseItem = item;
+                    mDetailsOverviewRow.setSelectedMediaSourceIndex(index);
+                    mDorPresenter.getViewHolder().setItem(mDetailsOverviewRow);
+                    if (mVersionsButton != null) mVersionsButton.requestFocus();
+                    return null;
+                });
+                return kotlin.Unit.INSTANCE;
             });
-            return true;
-        });
-
-        menu.show();
     }
 
     int collapsedOptions = 0;
@@ -1404,10 +1400,11 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                 .filter(stream -> stream.getType() == MediaStreamType.SUBTITLE)
                 .collect(Collectors.toList());
 
-        if (!subtitleStreams.isEmpty()) {
+        if (!subtitleStreams.isEmpty() || SubtitleDownload.allowed(mBaseItem)) {
             // Get current subtitle track name
             Integer selectedSubtitleIndex = TrackSelectionResolver.resolveDisplaySubtitleStreamIndex(mBaseItem, mediaSource, videoQueueManager.getValue());
             String subtitleTrackName = TrackSelectionHelper.INSTANCE.getCurrentSubtitleTrackName(mediaSource, selectedSubtitleIndex);
+            if (subtitleStreams.isEmpty()) subtitleTrackName = getString(R.string.lbl_subtitles);
 
             final TextUnderButton[] subtitleButtonRef = new TextUnderButton[1];
             subtitleButtonRef[0] = TextUnderButton.create(requireContext(), R.drawable.ic_select_subtitle, buttonSize, 2, subtitleTrackName, new View.OnClickListener() {

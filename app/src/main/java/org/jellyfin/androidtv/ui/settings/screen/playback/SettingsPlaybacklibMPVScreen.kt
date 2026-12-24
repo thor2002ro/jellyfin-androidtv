@@ -1,6 +1,8 @@
 package org.jellyfin.androidtv.ui.settings.screen.playback
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.styleTvDialog
+import org.jellyfin.androidtv.util.TvDialogBuilder
 import android.content.Context
 import android.text.InputType
 import android.widget.EditText
@@ -302,7 +304,7 @@ fun SettingsPlaybackLibMPVScreen() {
 				headingContent = { Text(stringResource(R.string.preference_mpv_reset)) },
 				captionContent = { Text(stringResource(R.string.preference_mpv_reset_description)) },
 				onClick = {
-					AlertDialog.Builder(context)
+					TvDialogBuilder(context)
 						.setTitle(R.string.preference_mpv_reset)
 						.setMessage(R.string.preference_mpv_reset_confirmation)
 						.setPositiveButton(R.string.preference_mpv_reset) { _, _ ->
@@ -632,7 +634,7 @@ private fun showLibMPVOptionEditor(
 		if (option.readOnly) add(context.getString(R.string.preference_mpv_option_managed_description))
 	}.joinToString("\n")
 
-	val builder = AlertDialog.Builder(context)
+	val builder = TvDialogBuilder(context)
 		.setTitle(option.name)
 		.setMessage(details)
 		.setNegativeButton(android.R.string.cancel, null)
@@ -655,6 +657,7 @@ private fun showLibMPVOptionEditor(
 		.create()
 
 	dialog.setOnShowListener {
+		dialog.styleTvDialog(0.62)
 		dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
 			val value = normalizeLibMPVOptionValue(option, input.text.toString())
 			val validationError = validateLibMPVOptionValue(option, value)
@@ -705,7 +708,7 @@ private fun showLibMPVOptionFilterEditor(
 		setText(currentValue)
 		setSelection(text.length)
 	}
-	AlertDialog.Builder(context)
+	TvDialogBuilder(context)
 		.setTitle(R.string.preference_mpv_filter_options)
 		.setMessage(R.string.preference_mpv_filter_options_help)
 		.setView(input)
@@ -728,7 +731,7 @@ private fun showLibMPVOverridesEditor(
 		setText(currentValue)
 		setSelection(text.length)
 	}
-	val dialog = AlertDialog.Builder(context)
+	val dialog = TvDialogBuilder(context)
 		.setTitle(R.string.preference_mpv_edit_overrides)
 		.setMessage(R.string.preference_mpv_edit_overrides_help)
 		.setView(input)
@@ -738,6 +741,7 @@ private fun showLibMPVOverridesEditor(
 		.create()
 
 	dialog.setOnShowListener {
+		dialog.styleTvDialog(0.62)
 		dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
 			val parsed = parseLibMPVOptionOverrides(input.text.toString())
 			if (parsed.invalidLines.isNotEmpty()) {

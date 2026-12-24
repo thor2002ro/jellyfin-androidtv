@@ -22,6 +22,7 @@ import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.util.TimeUtils
 import org.jellyfin.androidtv.util.TrackSelectionHelper
+import org.jellyfin.androidtv.util.TrackSelectionResolver
 import org.jellyfin.androidtv.util.TrackSelectionManager
 import org.jellyfin.androidtv.util.apiclient.getSubtitlePreparation
 import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleFormat
@@ -227,7 +228,21 @@ fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
 		return true
 	}
 
-	val dialog = TrackSelectionHelper.showSubtitleTrackSelection(requireContext(), mediaSource, currentIndex) { index, picker ->
+	fun download(picker: AlertDialog) {
+		if (mBaseItem.id != itemId) return
+		SubtitleDownload(requireContext(), owner, mBaseItem, sourceId) { updated, source, index ->
+			picker.dismiss()
+			if (updated.id != mBaseItem.id || index == null) return@SubtitleDownload
+			val selected = TrackSelectionResolver.storeSelectedSubtitleTrack(updated, source, videoQueueManager.value, index)
+			saveSubtitleTrackSelectionToServer(selected)
+			setBaseItem(updated)
+		}.show()
+	}
+
+	val dialog = TrackSelectionHelper.showSubtitleTrackSelection(
+		requireContext(), mediaSource, currentIndex,
+		onDownload = if (SubtitleDownload.allowed(mBaseItem)) ::download else null,
+	) { index, picker ->
 		onTrackSelected(index)
 		showPreparation(index, picker, selected = true)
 	}

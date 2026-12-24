@@ -1,9 +1,9 @@
 package org.jellyfin.androidtv.ui.playback.overlay.action
 
 import android.content.Context
-import android.view.Gravity
 import android.view.View
-import android.widget.PopupMenu
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.TvPicker
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.constant.getQualityProfiles
 import org.jellyfin.androidtv.preference.UserPreferences
@@ -20,7 +20,7 @@ class SelectQualityAction(
 	private val previousQualitySelection = userPreferences[UserPreferences.maxBitrate]
 	private val qualityController = VideoQualityController(previousQualitySelection, userPreferences)
 	private val qualityProfiles = getQualityProfiles(context)
-	private var popup: PopupMenu? = null
+	private var popup: AlertDialog? = null
 
 	init {
 		initializeWithIcon(R.drawable.ic_select_quality)
@@ -32,33 +32,17 @@ class SelectQualityAction(
 		context: Context,
 		view: View,
 	) {
-		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
 		dismissPopup()
-		popup = PopupMenu(context, view, Gravity.END).apply {
-			qualityProfiles.values.forEachIndexed { i, selected ->
-				menu.add(0, i, i, selected)
-			}
-
-			menu.setGroupCheckable(0, true, true)
-			val currentQualityIndex = qualityProfiles.keys.indexOf(qualityController.currentQuality)
-			if (currentQualityIndex != -1) {
-				menu.getItem(currentQualityIndex)?.let { item ->
-					item.isChecked = true
-				}
-			}
-
-			setOnDismissListener {
-				videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
-				popup = null
-			}
-			setOnMenuItemClickListener { menuItem ->
-				qualityController.currentQuality = qualityProfiles.keys.elementAt(menuItem.itemId)
-				playbackController.refreshStream()
-				dismiss()
-				true
-			}
+		videoPlayerAdapter.leanbackOverlayFragment.setFading(false)
+		popup = TvPicker.show(context, R.string.lbl_quality_profile, qualityProfiles.values.toList(),
+			qualityProfiles.keys.indexOf(qualityController.currentQuality)) { i ->
+			qualityController.currentQuality = qualityProfiles.keys.elementAt(i)
+			playbackController.refreshStream()
 		}
-		popup?.show()
+		popup?.setOnDismissListener {
+			videoPlayerAdapter.leanbackOverlayFragment.setFading(true)
+			popup = null
+		}
 	}
 
 	fun dismissPopup() {

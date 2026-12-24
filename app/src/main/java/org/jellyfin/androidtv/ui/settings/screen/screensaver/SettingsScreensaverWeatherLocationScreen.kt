@@ -1,6 +1,8 @@
 package org.jellyfin.androidtv.ui.settings.screen.screensaver
 
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.styleTvDialog
+import org.jellyfin.androidtv.util.TvDialogBuilder
 import android.content.Context
 import android.text.InputType
 import android.view.WindowManager
@@ -130,7 +132,7 @@ private fun showCitySearch(context: Context, query: String, onSearch: (String) -
 		setText(query)
 		setSelection(text.length)
 	}
-	val dialog = AlertDialog.Builder(context)
+	val dialog = TvDialogBuilder(context)
 		.setTitle(R.string.screensaver_weather_search_city)
 		.setView(input)
 		.setNegativeButton(android.R.string.cancel, null)
@@ -151,6 +153,7 @@ private fun showCitySearch(context: Context, query: String, onSearch: (String) -
 		true
 	}
 	dialog.setOnShowListener {
+		dialog.styleTvDialog(0.62)
 		dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
 		input.requestFocus()
 		dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)

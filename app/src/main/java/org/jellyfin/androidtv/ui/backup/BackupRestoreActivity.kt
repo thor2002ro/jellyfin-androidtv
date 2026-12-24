@@ -15,7 +15,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
+import org.jellyfin.androidtv.util.TvDialogBuilder
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +69,7 @@ class BackupRestoreActivity : FragmentActivity() {
 		if (savedInstanceState != null) return
 
 		if (operation == Operation.RESTORE && authenticationStore.getServers().isNotEmpty()) {
-			AlertDialog.Builder(this)
+			TvDialogBuilder(this)
 				.setTitle(R.string.backup_restore_warning_title)
 				.setMessage(R.string.backup_restore_warning_body)
 				.setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
