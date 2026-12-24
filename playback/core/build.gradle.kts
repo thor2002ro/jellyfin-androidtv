@@ -4,7 +4,9 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.playback.core"
-	compileSdk = libs.versions.android.compileSdk.get().toInt()
+	compileSdk {
+		fromVersionCatalog(libs.versions.android.compileSdk)
+	}
 	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
@@ -42,6 +44,7 @@ dependencies {
 	testImplementation(libs.kotest.runner.junit5)
 	testImplementation(libs.kotest.assertions)
 	testImplementation(libs.mockk)
+	testImplementation(libs.kotlinx.coroutines.test)
 	testImplementation(projects.playback.jellyfin)
 	testImplementation(libs.jellyfin.sdk)
 	testRuntimeOnly(libs.slf4j.timber)
