@@ -397,7 +397,6 @@
     <string name="pref_screensaver">スクリーンセーバー</string>
     <string name="app_notification_beta">アプリを %1$s に更新しました \nJellyfin ベータ プログラムにご参加いただき、ありがとうございます。</string>
     <string name="photos">フォト</string>
-    <string name="dolby_vision">Dolby Vision</string>
     <string name="dts_x">DTS:X</string>
     <plurals name="seconds">
         <item quantity="other">%1$s 秒</item>
@@ -627,7 +626,6 @@
     <string name="codec_level_4_1">レベル 4.1</string>
     <string name="codec_level_4_0">レベル 4.0</string>
     <string name="hdr10_plus">HDR10+</string>
-    <string name="dolby_vision_with_el">EL 付 Dolby Vision</string>
     <string name="sdr">SDR</string>
     <string name="hdr10">HDR10</string>
     <string name="hlg">HLG</string>

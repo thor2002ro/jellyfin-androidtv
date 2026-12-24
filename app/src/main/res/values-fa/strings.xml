@@ -509,7 +509,6 @@
     <string name="photo_albums">آلبوم‌های عکس</string>
     <string name="photos">عکس‌ها</string>
     <string name="person_birthday_and_age">متولد %1$s (%2$d سال)</string>
-    <string name="dolby_vision">Dolby Vision</string>
     <string name="indicator_subtitles">CC</string>
     <string name="indicator_subtitles_hearing_impaired">SDH</string>
     <string name="dolby_atmos">Dolby Atmos</string>
@@ -623,7 +622,6 @@
     <string name="preference_enable_pgs_description">در صورت غیرفعال بودن، نیازمند تبدیل (Transcoding) است</string>
     <string name="auto">خودکار</string>
     <string name="hdr10_plus">HDR10+</string>
-    <string name="dolby_vision_with_el">Dolby Vision همراه با EL</string>
     <string name="sdr">SDR</string>
     <string name="hdr10">HDR10</string>
     <string name="hlg">HLG</string>
