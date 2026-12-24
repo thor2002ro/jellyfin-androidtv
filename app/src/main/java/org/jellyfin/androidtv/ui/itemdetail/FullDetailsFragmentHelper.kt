@@ -3,9 +3,15 @@ package org.jellyfin.androidtv.ui.itemdetail
 import android.content.ActivityNotFoundException
 import android.view.View
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
@@ -14,6 +20,10 @@ import org.jellyfin.androidtv.data.repository.ItemMutationRepository
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.util.TimeUtils
+import org.jellyfin.androidtv.util.TrackSelectionHelper
+import org.jellyfin.androidtv.util.apiclient.getSubtitlePreparation
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleFormat
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedTargetLanguage
 import org.jellyfin.androidtv.util.apiclient.getSeriesOverview
 import org.jellyfin.androidtv.util.popupMenu
 import org.jellyfin.androidtv.util.sdk.TrailerUtils.getExternalTrailerIntent
@@ -26,6 +36,7 @@ import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.liveTvApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.SeriesTimerInfoDto
@@ -137,6 +148,69 @@ fun FullDetailsFragment.saveSubtitleTrackSelectionToServer(
 	lifecycleScope.launch {
 		trackSelectionServerSync.saveSubtitleSelection(stream)
 	}
+}
+
+fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
+	mediaSource: MediaSourceInfo,
+	currentIndex: Int?,
+	onTrackSelected: (Int?) -> Unit,
+) {
+	val itemId = mBaseItem.id
+	val sourceId = mediaSource.id
+	val owner = viewLifecycleOwner
+	val api by inject<ApiClient>()
+	var preparation: Job? = null
+
+	fun showPreparation(index: Int?, dialog: AlertDialog, start: Boolean): Boolean {
+		preparation?.cancel()
+		val stream = mediaSource.mediaStreams.orEmpty().firstOrNull { it.index == index } ?: return false
+		val format = stream.autoTranslatedSubtitleFormat() ?: return false
+		val language = stream.autoTranslatedTargetLanguage() ?: return false
+		if (sourceId.isNullOrBlank()) return false
+
+		if (start) dialog.setTitle(getString(R.string.subtitle_translation_progress, 0))
+		// Once selected, the start request belongs to the details screen, even if the picker closes.
+		val starting = if (start) owner.lifecycleScope.async {
+			api.getSubtitlePreparation(itemId, sourceId, format, language, start = true)
+		} else null
+		preparation = owner.lifecycleScope.launch {
+			try {
+				var status = starting?.await() ?: api.getSubtitlePreparation(itemId, sourceId, format, language, start = false)
+				while (status.state == "working") {
+					dialog.setTitle(getString(R.string.subtitle_translation_progress, status.percent.coerceIn(0, 99)))
+					delay(3_000)
+					status = api.getSubtitlePreparation(itemId, sourceId, format, language, start = false)
+				}
+				dialog.setTitle(
+					when (status.state) {
+						"ready" -> R.string.subtitle_translation_ready
+						"available" -> R.string.lbl_subtitles
+						else -> R.string.subtitle_translation_retry
+					},
+				)
+			} catch (error: ApiClientException) {
+				Timber.d(error, "Unable to prepare auto-translated subtitle")
+				dialog.setTitle(R.string.subtitle_translation_retry)
+			}
+		}
+		return true
+	}
+
+	val dialog = TrackSelectionHelper.showSubtitleTrackSelection(requireContext(), mediaSource, currentIndex) { index, picker ->
+		onTrackSelected(index)
+		showPreparation(index, picker, start = true)
+	}
+	val observer = object : DefaultLifecycleObserver {
+		override fun onStop(owner: LifecycleOwner) {
+			dialog.dismiss()
+		}
+	}
+	owner.lifecycle.addObserver(observer)
+	dialog.setOnDismissListener {
+		preparation?.cancel()
+		owner.lifecycle.removeObserver(observer)
+	}
+	showPreparation(currentIndex, dialog, start = false)
 }
 
 fun FullDetailsFragment.playTrailers() {

@@ -40,8 +40,8 @@ object TrackSelectionHelper {
 		context: Context,
 		mediaSource: MediaSourceInfo?,
 		currentIndex: Int?,
-		onTrackSelected: (Int?) -> Unit
-	) {
+		onTrackSelected: (Int?, AlertDialog) -> Boolean
+	): AlertDialog {
 		val subtitleStreams = StreamHelper.getSubtitleStreams(mediaSource)
 		val trackNames = mutableListOf<String>()
 		val trackIndices = mutableListOf<Int?>()
@@ -58,12 +58,11 @@ object TrackSelectionHelper {
 
 		val currentSelection = if (currentIndex == null) 0 else trackIndices.indexOfFirst { it == currentIndex }
 
-		AlertDialog.Builder(context)
+		return AlertDialog.Builder(context)
 			.setTitle(R.string.lbl_subtitles)
 			.setSingleChoiceItems(trackNames.toTypedArray(), currentSelection) { dialog, which ->
 				val selectedIndex = trackIndices[which]
-				onTrackSelected(selectedIndex)
-				dialog.dismiss()
+				if (!onTrackSelected(selectedIndex, dialog as AlertDialog)) dialog.dismiss()
 			}
 			.setNegativeButton(R.string.btn_cancel, null)
 			.show()

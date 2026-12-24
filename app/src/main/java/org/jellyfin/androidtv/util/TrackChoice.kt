@@ -1,7 +1,13 @@
 package org.jellyfin.androidtv.util
 
 import kotlinx.serialization.Serializable
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleScript
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleFormat
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedTitleScript
+import org.jellyfin.androidtv.util.apiclient.hasStyledSubtitleFormat
+import org.jellyfin.androidtv.util.apiclient.isAutoTranslatedSubtitle
 import org.jellyfin.sdk.model.api.MediaStream
+import org.jellyfin.sdk.model.api.MediaStreamType
 
 /** Track identity survives different stream ordering and missing tracks in other episodes. */
 @Serializable
@@ -14,11 +20,28 @@ data class TrackChoice(
 	val hearingImpaired: Boolean = false,
 	val original: Boolean? = null,
 	val channels: Int? = null,
+	val autoTranslated: Boolean = false,
+	val subtitleScript: String? = null,
 ) {
+	internal val isAutoTranslatedChoice: Boolean
+		get() = autoTranslated || title?.endsWith(" (Auto-translated)", ignoreCase = true) == true
+
 	fun match(streams: List<MediaStream>, sameItem: Boolean, preferredIndex: Int? = null): MediaStream? {
 		val candidates = streams.filter { stream ->
 			matchesLanguage(stream) && stream.isForced == forced
 		}
+		if (isAutoTranslatedChoice && streams.any { it.type == MediaStreamType.SUBTITLE }) {
+			val script = subtitleScript ?: autoTranslatedTitleScript(title)
+			val styled = codec.equals("ass", ignoreCase = true) || codec.equals("ssa", ignoreCase = true)
+			val translations = candidates.filter {
+				it.isAutoTranslatedSubtitle() && it.hasStyledSubtitleFormat() == styled &&
+					script.equals(it.autoTranslatedSubtitleScript(), ignoreCase = true)
+			}
+			val savedTranslations = translations.filter { it.autoTranslatedSubtitleFormat() == null }
+			val preferred = savedTranslations.ifEmpty { translations }
+			return preferred.firstOrNull { sameItem && it.index == index } ?: preferred.firstOrNull()
+		}
+
 		// Preserve an episode's index only when it still identifies the selected track.
 		if (sameItem) candidates.firstOrNull { stream ->
 			stream.index == index && matchesIdentity(stream)
@@ -58,6 +81,8 @@ data class TrackChoice(
 			hearingImpaired = stream.isHearingImpaired,
 			original = stream.isOriginal,
 			channels = stream.channels,
+			autoTranslated = stream.isAutoTranslatedSubtitle(),
+			subtitleScript = stream.takeIf { it.isAutoTranslatedSubtitle() }?.autoTranslatedSubtitleScript(),
 		)
 	}
 }

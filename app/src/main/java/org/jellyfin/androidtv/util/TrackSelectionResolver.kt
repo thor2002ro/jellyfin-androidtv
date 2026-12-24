@@ -159,6 +159,9 @@ object TrackSelectionResolver {
 				choice.match(streams, sameItem = id == item.id)?.let { stream ->
 					return TrackSelectionManager.TrackSelection(true, stream.index)
 				}
+				if (type == MediaStreamType.SUBTITLE && id == item.id && choice.isAutoTranslatedChoice && streams.isNotEmpty()) {
+					return TrackSelectionManager.TrackSelection(true, -1)
+				}
 				if (type == MediaStreamType.SUBTITLE && choice.forced && streams.any { stream ->
 					choice.matchesLanguage(stream)
 				}) forcedUnavailable = true

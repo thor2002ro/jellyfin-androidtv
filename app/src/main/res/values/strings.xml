@@ -240,6 +240,9 @@
     <string name="lbl_subtitle_track">Select subtitle track</string>
     <string name="lbl_audio">Audio</string>
     <string name="lbl_subtitles">Subtitles</string>
+    <string name="subtitle_translation_progress">Translating subtitles… %1$d%%</string>
+    <string name="subtitle_translation_ready">100% · Subtitle ready</string>
+    <string name="subtitle_translation_retry">Subtitle preparation failed. Select Auto-translated to retry.</string>
     <string name="lbl_audio_track_off">Off</string>
     <string name="lbl_seek_confirmation">Require confirmation before skipping</string>
     <string name="sum_seek_confirmation">Pauses playback and shows where you\'ll skip to. Confirm to skip or cancel to stay</string>
