@@ -28,17 +28,6 @@ import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.koin.compose.koinInject
 import java.util.UUID
-import java.util.function.Consumer
-
-fun BrowseGridFragment.loadLibraryPreferences(
-	preferencesRepository: PreferencesRepository,
-	preferencesId: String,
-	onLoaded: Consumer<LibraryPreferences>,
-) {
-	viewLifecycleOwner.lifecycleScope.launch {
-		onLoaded.accept(preferencesRepository.loadLibraryPreferences(preferencesId))
-	}
-}
 
 fun BaseGridView.moveGridFocus(event: KeyEvent): Boolean {
 	if (event.action != KeyEvent.ACTION_DOWN) return false
@@ -91,8 +80,10 @@ fun BrowseGridFragment.addFilters(
 		}
 
 		LaunchedEffect(isVisible, parentId, includeTypes) {
-			if (!isVisible) return@LaunchedEffect
 			val applied = initialFilters()
+			if (!isVisible && applied.genreIds.isEmpty() && applied.officialRatings.isEmpty() && applied.studioIds.isEmpty()) {
+				return@LaunchedEffect
+			}
 			state = LibraryFilterDialogState(
 				applied = applied,
 				draft = applied,
@@ -103,6 +94,7 @@ fun BrowseGridFragment.addFilters(
 			if (cachedChoices == null || cachedChoices?.unavailableSections?.isNotEmpty() == true) {
 				val loadedChoices = loadLibraryFilterChoices(api, parentId, includeTypes, cachedChoices)
 				cachedChoices = loadedChoices
+				setFilterChoices(loadedChoices)
 				state = state.copy(
 					choices = loadedChoices,
 					loading = false,
