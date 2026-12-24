@@ -51,7 +51,7 @@ internal fun autoTranslatedTitleScript(title: String?): String? = when {
 }
 
 @Serializable
-internal data class SubtitlePreparation(val state: String, val percent: Int)
+internal data class SubtitlePreparation(val state: String, val percent: Int, val subtitleIndex: Int? = null)
 
 internal suspend fun ApiClient.getSubtitlePreparation(
 	itemId: UUID,
@@ -59,12 +59,14 @@ internal suspend fun ApiClient.getSubtitlePreparation(
 	format: String,
 	translationLanguage: String?,
 	start: Boolean,
+	regenerate: Boolean = false,
 ): SubtitlePreparation = request(
 	method = if (start) HttpMethod.POST else HttpMethod.GET,
 	pathTemplate = "/OllamaSubtitles/Prepare/{itemId}/{sourceId}",
 	pathParameters = mapOf("itemId" to itemId, "sourceId" to sourceId),
 	queryParameters = buildMap {
 		put("format", format)
+		if (start && regenerate) put("regenerate", "true")
 		translationLanguage?.let { put("translationLanguage", it) }
 	},
 ).createContent()

@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.util
 
 import org.jellyfin.androidtv.ui.playback.VideoQueueManager
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleFormat
 import org.jellyfin.androidtv.util.sdk.isLiveTv
 import org.jellyfin.androidtv.util.sdk.trackSelectionIds
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -19,12 +20,15 @@ object TrackSelectionResolver {
 		?: findPreferredAudioStreamIndex(mediaSource, videoQueueManager)
 
 	@JvmStatic
+	@JvmOverloads
 	fun resolvePlaybackSubtitleStreamIndex(
 		item: BaseItemDto,
 		mediaSource: MediaSourceInfo?,
 		videoQueueManager: VideoQueueManager,
+		usePreparedIndex: Boolean = false,
 	): Int? {
-		val subtitleSelection = getExplicitSubtitleSelection(item, mediaSource)
+		val subtitleSelection = if (usePreparedIndex) getPlaybackRequestSubtitleSelection(item, mediaSource)
+		else getExplicitSubtitleSelection(item, mediaSource)
 		return when {
 			subtitleSelection.hasSelection -> subtitleSelection.trackIndex
 			else -> findPreferredSubtitleStreamIndex(mediaSource, videoQueueManager)
@@ -64,6 +68,21 @@ object TrackSelectionResolver {
 
 		TrackSelectionManager.setSelectedAudioTracks(itemIds, null)
 		return null
+	}
+
+	@JvmStatic
+	fun getPlaybackRequestSubtitleSelection(
+		item: BaseItemDto,
+		mediaSource: MediaSourceInfo?,
+	): TrackSelectionManager.TrackSelection {
+		val selection = getExplicitSubtitleSelection(item, mediaSource)
+		val choice = TrackSelectionManager.getTrackChoice(item.id, MediaStreamType.SUBTITLE)
+		val stream = mediaSource.findMediaStream(MediaStreamType.SUBTITLE, selection.trackIndex)
+		return if (choice?.preparedSourceId != null && choice.preparedSourceId == mediaSource?.id &&
+			stream?.autoTranslatedSubtitleFormat() != null &&
+			mediaSource?.mediaStreams.orEmpty().none { it.index == choice.index }
+		) TrackSelectionManager.TrackSelection(true, choice.index)
+		else selection
 	}
 
 	@JvmStatic

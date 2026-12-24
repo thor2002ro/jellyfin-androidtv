@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.ui.itemdetail
 
 import android.content.ActivityNotFoundException
+import android.content.DialogInterface
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -21,9 +22,14 @@ import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.util.TimeUtils
 import org.jellyfin.androidtv.util.TrackSelectionHelper
+import org.jellyfin.androidtv.util.TrackSelectionManager
 import org.jellyfin.androidtv.util.apiclient.getSubtitlePreparation
 import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleFormat
 import org.jellyfin.androidtv.util.apiclient.autoTranslatedTargetLanguage
+import org.jellyfin.androidtv.util.apiclient.autoTranslatedSubtitleScript
+import org.jellyfin.androidtv.util.apiclient.hasStyledSubtitleFormat
+import org.jellyfin.androidtv.util.apiclient.isAutoTranslatedSubtitle
+import org.jellyfin.androidtv.util.toIso2LanguageCodeOrNull
 import org.jellyfin.androidtv.util.apiclient.getSeriesOverview
 import org.jellyfin.androidtv.util.popupMenu
 import org.jellyfin.androidtv.util.sdk.TrailerUtils.getExternalTrailerIntent
@@ -39,6 +45,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.MediaStream
+import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.SeriesTimerInfoDto
 import org.jellyfin.sdk.model.extensions.ticks
 import org.jellyfin.sdk.model.serializer.toUUID
@@ -161,27 +168,48 @@ fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
 	val api by inject<ApiClient>()
 	var preparation: Job? = null
 
-	fun showPreparation(index: Int?, dialog: AlertDialog, start: Boolean): Boolean {
+	fun showPreparation(index: Int?, dialog: AlertDialog, selected: Boolean, regenerate: Boolean = false): Boolean {
 		preparation?.cancel()
+		val regenerateButton = dialog.getButton(DialogInterface.BUTTON_NEUTRAL)
+		regenerateButton.isVisible = false
 		val stream = mediaSource.mediaStreams.orEmpty().firstOrNull { it.index == index } ?: return false
-		val format = stream.autoTranslatedSubtitleFormat() ?: return false
-		val language = stream.autoTranslatedTargetLanguage() ?: return false
-		if (sourceId.isNullOrBlank()) return false
+		if (!stream.isAutoTranslatedSubtitle() || sourceId.isNullOrBlank()) return false
 
+		val virtualFormat = stream.autoTranslatedSubtitleFormat()
+		val format = virtualFormat ?: if (stream.hasStyledSubtitleFormat()) "ass" else "vtt"
+		val language = if (virtualFormat != null) stream.autoTranslatedTargetLanguage()
+		else stream.autoTranslatedSubtitleScript() ?: stream.language.toIso2LanguageCodeOrNull()
+		if (language == null) return false
+
+		val start = regenerate || (selected && virtualFormat != null)
+		val selectedChoice = TrackSelectionManager.getTrackChoice(itemId, MediaStreamType.SUBTITLE)
+			?.takeIf { it.isAutoTranslatedChoice && (it.index == index || it.preparedSourceId == sourceId) }
+		regenerateButton.setOnClickListener { showPreparation(index, dialog, selected = false, regenerate = true) }
 		if (start) dialog.setTitle(getString(R.string.subtitle_translation_progress, 0))
 		// Once selected, the start request belongs to the details screen, even if the picker closes.
 		val starting = if (start) owner.lifecycleScope.async {
-			api.getSubtitlePreparation(itemId, sourceId, format, language, start = true)
+			api.getSubtitlePreparation(itemId, sourceId, format, language, start = true, regenerate = regenerate)
 		} else null
 		preparation = owner.lifecycleScope.launch {
 			try {
 				var status = starting?.await() ?: api.getSubtitlePreparation(itemId, sourceId, format, language, start = false)
 				while (status.state == "working") {
-					dialog.setTitle(getString(R.string.subtitle_translation_progress, status.percent.coerceIn(0, 99)))
+					if (dialog.isShowing) dialog.setTitle(getString(R.string.subtitle_translation_progress, status.percent.coerceIn(0, 99)))
 					delay(3_000)
 					status = api.getSubtitlePreparation(itemId, sourceId, format, language, start = false)
 				}
-				dialog.setTitle(
+				regenerateButton.isVisible = dialog.isShowing &&
+					(status.state == "ready" || (status.state == "failed" && (regenerate || virtualFormat == null)))
+				val savedIndex = status.subtitleIndex
+				if (status.state == "ready" && savedIndex != null && savedIndex >= 0 && selectedChoice != null &&
+					TrackSelectionManager.getTrackChoice(itemId, MediaStreamType.SUBTITLE) == selectedChoice
+				) {
+					TrackSelectionManager.setTrackChoices(
+						listOf(itemId), MediaStreamType.SUBTITLE,
+						selectedChoice.copy(index = savedIndex, preparedSourceId = sourceId),
+					)
+				}
+				if (dialog.isShowing) dialog.setTitle(
 					when (status.state) {
 						"ready" -> R.string.subtitle_translation_ready
 						"available" -> R.string.lbl_subtitles
@@ -190,7 +218,10 @@ fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
 				)
 			} catch (error: ApiClientException) {
 				Timber.d(error, "Unable to prepare auto-translated subtitle")
-				dialog.setTitle(R.string.subtitle_translation_retry)
+				if (dialog.isShowing) {
+					regenerateButton.isVisible = regenerate || virtualFormat == null
+					dialog.setTitle(R.string.subtitle_translation_retry)
+				}
 			}
 		}
 		return true
@@ -198,7 +229,7 @@ fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
 
 	val dialog = TrackSelectionHelper.showSubtitleTrackSelection(requireContext(), mediaSource, currentIndex) { index, picker ->
 		onTrackSelected(index)
-		showPreparation(index, picker, start = true)
+		showPreparation(index, picker, selected = true)
 	}
 	val observer = object : DefaultLifecycleObserver {
 		override fun onStop(owner: LifecycleOwner) {
@@ -207,10 +238,9 @@ fun FullDetailsFragment.showDetailsSubtitleTrackSelection(
 	}
 	owner.lifecycle.addObserver(observer)
 	dialog.setOnDismissListener {
-		preparation?.cancel()
 		owner.lifecycle.removeObserver(observer)
 	}
-	showPreparation(currentIndex, dialog, start = false)
+	showPreparation(currentIndex, dialog, selected = false)
 }
 
 fun FullDetailsFragment.playTrailers() {
