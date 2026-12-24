@@ -59,6 +59,7 @@ class DeviceProfileCompatibilityTests : FunSpec({
 		)
 		for ((format, codecs) in codecsByFormat) for (mode in BitstreamAudioMode.entries) {
 			val preferences = mockk<UserPreferences>()
+			every { preferences[UserPreferences.audioNightMode] } returns false
 			for (entry in BitstreamAudioFormat.entries) {
 				every { preferences[entry.preference] } returns if (entry == format) mode else BitstreamAudioMode.AUTO
 			}
@@ -73,6 +74,7 @@ class DeviceProfileCompatibilityTests : FunSpec({
 
 	test("forced EAC3 respects disabled AC3 and detected codec aliases survive auto mode") {
 		val preferences = mockk<UserPreferences>()
+		every { preferences[UserPreferences.audioNightMode] } returns false
 		for (entry in BitstreamAudioFormat.entries) {
 			every { preferences[entry.preference] } returns BitstreamAudioMode.AUTO
 		}
@@ -89,6 +91,7 @@ class DeviceProfileCompatibilityTests : FunSpec({
 		try {
 			val context = mockk<Context>()
 			val preferences = mockk<UserPreferences>()
+			every { preferences[UserPreferences.audioNightMode] } returns false
 			mockkConstructor(Size::class)
 			every { anyConstructed<Size>().width } returns 0
 			every { anyConstructed<Size>().height } returns 0
@@ -935,7 +938,7 @@ private fun DeviceProfile.unsupportedRanges(codec: String) = codecProfiles
 private fun String?.declarations() = orEmpty().split(',').filter(String::isNotBlank)
 
 private fun DeviceProfile.acceptsRange(codec: String, range: VideoRangeType) = codecProfiles
-	.filter { it.codec == codec && it.conditions.any { condition -> condition.property == ProfileConditionValue.VIDEO_RANGE_TYPE } }
+	.filter { it.container == null && it.codec == codec && it.conditions.any { condition -> condition.property == ProfileConditionValue.VIDEO_RANGE_TYPE } }
 	.filter { it.applyConditions.all { condition -> condition.matchesServer12Range(range) } }
 	.all { it.conditions.filter { condition -> condition.property == ProfileConditionValue.VIDEO_RANGE_TYPE }.all { condition -> condition.matchesServer12Range(range) } }
 
