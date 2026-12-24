@@ -72,6 +72,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import kotlin.Lazy;
+import kotlin.Unit;
 import kotlinx.coroutines.flow.MutableStateFlow;
 import kotlinx.serialization.json.Json;
 import timber.log.Timber;
@@ -128,6 +129,8 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     private final int VIEW_SELECT_UPDATE_DELAY = 250; // delay in ms until we update the top-row info for a selected item
 
     private boolean mDirty = true; // CardHeight, RowDef or GridSize changed
+    private boolean mPreferencesLoaded = false;
+    private boolean mViewInitialized = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -173,8 +176,30 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             }
         }
 
+        BrowseGridFragmentHelperKt.loadLibraryPreferences(this, preferencesRepository.getValue(), Objects.requireNonNull(mFolder.getDisplayPreferencesId()), preferences -> {
+            initializeLibraryPreferences(preferences);
+            return Unit.INSTANCE;
+        });
+    }
+
+    private void initializeLibraryPreferences(LibraryPreferences preferences) {
+        libraryPreferences = preferences;
+        mPosterSizeSetting = libraryPreferences.get(LibraryPreferences.Companion.getPosterSize());
+        mImageType = libraryPreferences.get(LibraryPreferences.Companion.getImageType());
+        mGridDirection = libraryPreferences.get(LibraryPreferences.Companion.getGridDirection());
+
+        if (mGridDirection.equals(GridDirection.VERTICAL))
+            setGridPresenter(new VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false));
+        else
+            setGridPresenter(new HorizontalGridPresenter());
+
+        setDefaultGridRowCols(mPosterSizeSetting, mImageType);
+        setAutoCardGridValues();
         setupQueries();
         setupEventListeners();
+
+        mPreferencesLoaded = true;
+        initializeView();
     }
 
     @Override
@@ -188,37 +213,18 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        binding.title.setText(mainTitle);
-        if (libraryPreferences != null) {
-            showGrid();
-            return;
-        }
-
-        binding.statusText.setText(R.string.lbl_loading_elipses);
-        BrowseGridFragmentHelperKt.loadLibraryPreferences(this, preferencesRepository.getValue(), Objects.requireNonNull(mFolder.getDisplayPreferencesId()), this::onLibraryPreferencesLoaded);
+        if (mainTitle != null) binding.title.setText(mainTitle);
+        initializeView();
     }
 
-    private void onLibraryPreferencesLoaded(LibraryPreferences preferences) {
-        libraryPreferences = preferences;
-        mPosterSizeSetting = libraryPreferences.get(LibraryPreferences.Companion.getPosterSize());
-        mImageType = libraryPreferences.get(LibraryPreferences.Companion.getImageType());
-        mGridDirection = libraryPreferences.get(LibraryPreferences.Companion.getGridDirection());
+    private void initializeView() {
+        if (!mPreferencesLoaded || binding == null || mViewInitialized) return;
 
-        if (mGridDirection.equals(GridDirection.VERTICAL))
-            setGridPresenter(new VerticalGridPresenter(FocusHighlight.ZOOM_FACTOR_LARGE, false));
-        else
-            setGridPresenter(new HorizontalGridPresenter());
-
-        setDefaultGridRowCols(mPosterSizeSetting, mImageType);
-        setAutoCardGridValues();
-        binding.statusText.setText(null);
-        showGrid();
-    }
-
-    private void showGrid() {
         createGrid();
         loadGrid();
         addTools();
+
+        mViewInitialized = true;
     }
 
     @Override
@@ -242,6 +248,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
         mGridPresenter.onUnbindViewHolder(mGridViewHolder);
         mGridViewHolder = null;
         mGridView = null;
+        mViewInitialized = false;
     }
 
     private void createGrid() {
@@ -601,7 +608,7 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
     public void onResume() {
         super.onResume();
 
-        if (libraryPreferences == null) {
+        if (!mPreferencesLoaded) {
             justLoaded = false;
             return;
         }
@@ -660,8 +667,6 @@ public class BrowseGridFragment extends Fragment implements View.OnKeyListener {
             chunkSize = Math.min(mCardsScreenEst + mCardsScreenStride, 150); // cap at 150
             Timber.d("buildAdapter adjusting chunkSize to <%s> screenEst <%s>", chunkSize, mCardsScreenEst);
         }
-        chunkSize = 100;
-
         switch (mRowDef.getQueryType()) {
             case NextUp:
                 mAdapter = new ItemRowAdapter(requireContext(), mRowDef.getNextUpQuery(), true, mCardPresenter, null);
