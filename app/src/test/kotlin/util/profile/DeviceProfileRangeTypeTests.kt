@@ -22,7 +22,6 @@ import org.jellyfin.sdk.model.api.VideoRangeType
 class DeviceProfileRangeTypeTests : FunSpec({
 	beforeEach {
 		mockkObject(KnownDefects)
-		every { KnownDefects.hevcDoviHdr10PlusBug } returns false
 		every { KnownDefects.unreportedDoviProfile7Support } returns false
 	}
 
@@ -41,6 +40,8 @@ class DeviceProfileRangeTypeTests : FunSpec({
 			every { supportsHevcHDR10() } returns true
 			every { supportsHevcHDR10Plus() } returns true
 			every { supportsHevcDolbyVision() } returns hevcDolbyVision
+			every { supportsHevcDolbyVisionProfile5() } returns hevcDolbyVision
+			every { supportsHevcDolbyVisionProfile8() } returns hevcDolbyVision
 			every { supportsHevcDolbyVisionEL() } returns false
 			every { supportsAV1() } returns false
 		}
@@ -70,6 +71,12 @@ class DeviceProfileRangeTypeTests : FunSpec({
 	}
 
 	fun CodecProfile.rangeTypes(): List<String> {
+		if (container == null) {
+			val excluded = applyConditions.single { it.property == ProfileConditionValue.VIDEO_RANGE_TYPE }
+			excluded.condition shouldBe ProfileConditionType.EQUALS_ANY
+			return VideoRangeType.entries.filter { it != VideoRangeType.UNKNOWN }
+				.map { it.serialName } - excluded.value!!.split('|').toSet()
+		}
 		val condition = conditions.single { it.property == ProfileConditionValue.VIDEO_RANGE_TYPE }
 		condition.condition shouldBe ProfileConditionType.EQUALS_ANY
 		return condition.value!!.split('|')
@@ -80,7 +87,7 @@ class DeviceProfileRangeTypeTests : FunSpec({
 
 		val hevc = profile.rangeTypeProfiles(Codec.Video.HEVC, container = null)
 		hevc shouldHaveSize 1
-		hevc.single().applyConditions.shouldBeEmpty()
+		hevc.single().conditions.single().condition shouldBe ProfileConditionType.NOT_EQUALS
 
 		val rangeTypes = hevc.single().rangeTypes()
 		rangeTypes shouldContainAll listOf(
@@ -112,10 +119,9 @@ class DeviceProfileRangeTypeTests : FunSpec({
 
 		val rangeTypes = profile.rangeTypeProfiles(Codec.Video.HEVC, container = null).single().rangeTypes()
 		rangeTypes shouldNotContain VideoRangeType.DOVI.serialName
-		// Profile 8.1 can still be played as HDR10
-		rangeTypes shouldContain VideoRangeType.DOVI_WITH_HDR10.serialName
+		rangeTypes shouldNotContain VideoRangeType.DOVI_WITH_HDR10.serialName
 
-		// The fallback layer plays the same in MPEG-TS, so no container specific profile is needed
+		// Dolby Vision is already excluded for all containers.
 		profile.rangeTypeProfiles(Codec.Video.HEVC, container = Codec.Container.TS).shouldBeEmpty()
 	}
 
