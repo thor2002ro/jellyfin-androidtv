@@ -246,7 +246,6 @@
     <string name="welcome_title">Jellyfin へようこそ!</string>
     <string name="saved_servers">保存済みサーバー</string>
     <string name="press_to_close">押して閉じる</string>
-    <string name="no_network_permissions">Jellyfin は機能するためにネットワーク権限を要求します</string>
     <string name="lbl_switch_user">アカウント切り替え</string>
     <string name="user_picker_last_user_summary">最後のアクティブアカウントを使用</string>
     <string name="user_picker_last_user_title">最近使用</string>
