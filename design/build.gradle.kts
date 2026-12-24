@@ -4,10 +4,10 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.design"
-
 	compileSdk {
 		fromVersionCatalog(libs.versions.android.compileSdk)
 	}
+	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
 		minSdk = libs.versions.android.minSdk.get().toInt()

@@ -4,7 +4,10 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.playback.libvlc"
-	compileSdk = libs.versions.android.compileSdk.get().toInt()
+	compileSdk {
+		fromVersionCatalog(libs.versions.android.compileSdk)
+	}
+	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
 		minSdk = libs.versions.android.minSdk.get().toInt()

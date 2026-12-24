@@ -4,10 +4,10 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.playback.media3.session"
-
 	compileSdk {
 		fromVersionCatalog(libs.versions.android.compileSdk)
 	}
+	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
 		minSdk = libs.versions.android.minSdk.get().toInt()
