@@ -16,3 +16,7 @@ repositories {
 dependencies {
 	implementation(libs.android.gradle.common.api)
 }
+
+dependencies {
+	testImplementation(kotlin("test"))
+}

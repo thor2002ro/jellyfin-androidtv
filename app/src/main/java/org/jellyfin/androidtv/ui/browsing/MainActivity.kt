@@ -33,7 +33,7 @@ import org.jellyfin.androidtv.ui.screensaver.InAppScreensaver
 import org.jellyfin.androidtv.ui.settings.compat.MainActivitySettings
 import org.jellyfin.androidtv.ui.settings.compat.rememberPreference
 import org.jellyfin.androidtv.ui.startup.StartupActivity
-import org.jellyfin.androidtv.ui.v2.ExperimentalUiContent
+import org.jellyfin.androidtv.updater.AppUpdatePrompt
 import org.jellyfin.androidtv.util.applyTheme
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -75,9 +75,13 @@ class MainActivity : FragmentActivity() {
 				ProvideLocalInteractionTracker(
 					interactionTracker = { interactionTrackerViewModel.notifyInteraction(false, userInitiated = true) }
 				) {
-					val experimentalUiEnabled by rememberPreference(userPreferences, UserPreferences.experimentalUiEnabled)
-					if (experimentalUiEnabled) ExperimentalUiContent()
-					else LegacyUiContent(navigationRepository)
+					AppBackground()
+					AppNavigationHost(
+						navigationRepository = navigationRepository,
+					)
+					InAppScreensaver()
+					MainActivitySettings()
+					AppUpdatePrompt()
 				}
 			}
 		}
