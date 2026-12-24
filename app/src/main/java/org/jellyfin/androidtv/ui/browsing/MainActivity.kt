@@ -42,6 +42,7 @@ import org.jellyfin.androidtv.ui.playback.MediaManager
 import org.jellyfin.androidtv.ui.screensaver.InAppScreensaver
 import org.jellyfin.androidtv.ui.settings.compat.MainActivitySettings
 import org.jellyfin.androidtv.ui.settings.compat.rememberPreference
+import org.jellyfin.androidtv.ui.v2.ExperimentalUiContent
 import org.jellyfin.androidtv.ui.startup.StartupActivity
 import org.jellyfin.androidtv.ui.shared.transition.ProfileLoginAnimation
 import org.jellyfin.androidtv.ui.shared.transition.ProfileLoginOrigin
@@ -54,6 +55,7 @@ import timber.log.Timber
 import kotlin.reflect.KClass
 
 class MainActivity : FragmentActivity() {
+	private val userPreferences by inject<UserPreferences>()
 	private val navigationRepository by inject<NavigationRepository>()
 	private val sessionRepository by inject<SessionRepository>()
 	private val userRepository by inject<UserRepository>()
@@ -67,7 +69,7 @@ class MainActivity : FragmentActivity() {
 	override fun onCreate(savedInstanceState: Bundle?) {
 		applyTheme()
 
-		super.onCreate(savedInstanceState)
+		super.onCreate(savedInstanceState.takeIf { isAuthenticated() })
 
 		if (!validateAuthentication()) return
 
@@ -96,22 +98,27 @@ class MainActivity : FragmentActivity() {
 				ProvideLocalInteractionTracker(
 					interactionTracker = { interactionTrackerViewModel.notifyInteraction(false, userInitiated = true) }
 				) {
-					val destination by navigationRepository.currentDestination.collectAsState()
-					if (shouldDrawActivityBackground(destination.fragment)) AppBackground()
-					Box(Modifier.fillMaxSize()) {
-						AppNavigationHost(navigationRepository = navigationRepository)
-					}
-					profileLoginAnimation?.let { animation ->
-						// Keep Home covered until its first cards have drawn.
-						Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - animation.homeRevealProgress }.background(Color.Black)) {
-							AppBackground()
+					val experimentalUiEnabled by rememberPreference(userPreferences, UserPreferences.experimentalUiEnabled)
+					if (experimentalUiEnabled) {
+						ExperimentalUiContent()
+					} else {
+						val destination by navigationRepository.currentDestination.collectAsState()
+						if (shouldDrawActivityBackground(destination.fragment)) AppBackground()
+						Box(Modifier.fillMaxSize()) {
+							AppNavigationHost(navigationRepository = navigationRepository)
 						}
-					}
-					InAppScreensaver()
-					MainActivitySettings()
-					AppUpdatePrompt()
-					profileLoginAnimation?.let { animation ->
-						ProfileLoginOverlay(animation) { profileLoginAnimation = null }
+						profileLoginAnimation?.let { animation ->
+							// Keep Home covered until its first cards have drawn.
+							Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - animation.homeRevealProgress }.background(Color.Black)) {
+								AppBackground()
+							}
+						}
+						InAppScreensaver()
+						MainActivitySettings()
+						AppUpdatePrompt()
+						profileLoginAnimation?.let { animation ->
+							ProfileLoginOverlay(animation) { profileLoginAnimation = null }
+						}
 					}
 				}
 			}
@@ -141,7 +148,7 @@ class MainActivity : FragmentActivity() {
 	}
 
 	private fun validateAuthentication(): Boolean {
-		if (sessionRepository.currentSession.value == null || userRepository.currentUser.value == null) {
+		if (!isAuthenticated()) {
 			if (authenticationRedirectStarted) return false
 			authenticationRedirectStarted = true
 			Timber.w("Activity ${this::class.qualifiedName} started without a session, bouncing to StartupActivity")
@@ -152,6 +159,9 @@ class MainActivity : FragmentActivity() {
 
 		return true
 	}
+
+	private fun isAuthenticated() =
+		sessionRepository.currentSession.value != null && userRepository.currentUser.value != null
 
 	override fun onPause() {
 		super.onPause()
