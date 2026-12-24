@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.preference
 
 import org.jellyfin.sdk.api.client.ApiClient
+import kotlin.collections.set
 
 /**
  * Repository to access special preference stores.
@@ -12,13 +13,17 @@ class PreferencesRepository(
 ) {
 	private val libraryPreferences = mutableMapOf<String, LibraryPreferences>()
 
-	suspend fun loadLibraryPreferences(preferencesId: String): LibraryPreferences {
+	private fun getOrCreateLibraryPreferences(preferencesId: String): LibraryPreferences {
 		val store = libraryPreferences[preferencesId] ?: LibraryPreferences(preferencesId, api)
-
 		libraryPreferences[preferencesId] = store
+		return store
+	}
 
+	suspend fun loadLibraryPreferences(preferencesId: String): LibraryPreferences = getLibraryPreferencesAsync(preferencesId)
+
+	suspend fun getLibraryPreferencesAsync(preferencesId: String): LibraryPreferences {
+		val store = getOrCreateLibraryPreferences(preferencesId)
 		if (store.shouldUpdate) store.update()
-
 		return store
 	}
 
