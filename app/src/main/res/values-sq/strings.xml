@@ -79,7 +79,6 @@
     <string name="lbl_showing">Po shfaqet</string>
     <string name="lbl__continuing">DUKE VAZHDUAR</string>
     <string name="lbl_people">Njerëz</string>
-    <string name="lbl_filters">filtrat e TV Direkte</string>
     <string name="lbl_remove_favorite">Largo të preferuarën</string>
     <string name="lbl_no_items">Asnjë objekt</string>
     <string name="lbl_program_ended">Programi mbaroj</string>
@@ -213,7 +212,6 @@
     <string name="lbl_show_premieres">Shfaq premierat e sezonit</string>
     <string name="desc_premieres">Shfaq një rresht me episode pilot të reja për çdo serial që ndjek</string>
     <string name="lbl_in_x_days">Në %d ditë</string>
-    <string name="lbl_select_date">Zgjidh datën</string>
     <string name="lbl_just_this_once">Vetëm këtë herë</string>
     <string name="msg_record_entire_series">Të regjistrohet e gjithë seria?</string>
     <string name="no_program_data">Nuk ka të dhëna të disponueshme për programin</string>
@@ -246,8 +244,6 @@
     <string name="lbl_next_episode">Episodi tjetër</string>
     <string name="lbl_album_name">Emri i albumit</string>
     <string name="lbl_song_title">Titulli i këngës</string>
-    <string name="lbl_tv_channel_status">%1$d nga %2$d kanale</string>
-    <string name="lbl_tv_filter_status">për %1$d orët e ardhshme</string>
     <string name="lbl_news">Lajme</string>
     <string name="lbl_new_only">Vetëm të reja</string>
     <string name="lbl_subtitle_delay">Vonesa e titrave</string>
@@ -290,9 +286,6 @@
     <string name="episode_missing">Episodi mungon</string>
     <string name="episode_missing_message">Ky episod mungon në librarinë tuaj. Dëshironi ta kapërceni dhe të vazhdoni me tjetrin?</string>
     <string name="episode_missing_message_2">Ky episod mungon në librarinë tuaj. Riprodhimi do të ndalojë.</string>
-    <string name="lbl_load_guide_data">Ngarko të dhënat e udhëzuesit</string>
-    <string name="msg_live_tv_next">Të ngarkohen %1$d orët e ardhshme?</string>
-    <string name="msg_live_tv_prev">Të ngarkohen %1$d orët e mëparshme?</string>
     <string name="seek_error">Në pamundësi për të kërkuar</string>
     <string name="player_error">Ndodhi një gabim në player. Do të provohet sërish…</string>
     <string name="too_many_errors">Shumë gabime. Po heq dorë</string>

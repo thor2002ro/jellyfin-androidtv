@@ -50,6 +50,16 @@ fun BaseGridView.moveGridFocus(event: KeyEvent): Boolean {
 
 fun BrowseGridFragment.createSettingsVisibility() = MutableStateFlow(false)
 
+fun BrowseGridFragment.loadLibraryPreferences(
+	preferencesRepository: PreferencesRepository,
+	preferencesId: String,
+	callback: (LibraryPreferences) -> Unit,
+) {
+	lifecycleScope.launch {
+		callback(preferencesRepository.getLibraryPreferencesAsync(preferencesId))
+	}
+}
+
 fun BrowseGridFragment.addSettings(
 	view: ComposeView,
 	itemId: UUID,
