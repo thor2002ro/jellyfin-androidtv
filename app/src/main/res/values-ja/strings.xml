@@ -195,7 +195,6 @@
     <string name="lbl_repeat_options">くり返し設定</string>
     <string name="lbl_similar_items_library">ライブラリ内の類似項目</string>
     <string name="lbl_program_ended">プログラムを終了しました</string>
-    <string name="lbl_no_recordings">録画はありません</string>
     <string name="desc_bitstream_ac3">ハードウェア要件を満たす必要があります</string>
     <string name="lbl_pause">一時停止</string>
     <string name="lbl_record_any_channel">どのチャンネルでも録画</string>
@@ -331,7 +330,6 @@
     <string name="action_connect">接続</string>
     <string name="pref_theme">テーマ</string>
     <string name="input_username">ユーザー名</string>
-    <string name="server_issue_ssl_handshake">SSL ハンドシェイクに失敗</string>
     <string name="lbl_unknown_key">不明 (%1s)</string>
     <string name="license_repository">リポジトリ</string>
     <string name="input_password">パスワード</string>
