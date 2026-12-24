@@ -622,7 +622,6 @@
     <string name="codec_level_4_0">سطح ۴.۰ (Level 4.0)</string>
     <string name="preference_enable_ass">پخش مستقیم زیرنویس‌های ASS</string>
     <string name="preference_enable_pgs_description">در صورت غیرفعال بودن، نیازمند تبدیل (Transcoding) است</string>
-    <string name="preference_enable_ass_description">ویژگی آزمایشی؛ ممکن است همیشه به‌درستی کار نکند</string>
     <string name="auto">خودکار</string>
     <string name="hdr10_plus">HDR10+</string>
     <string name="dolby_vision_with_el">Dolby Vision همراه با EL</string>

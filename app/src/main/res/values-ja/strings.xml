@@ -653,7 +653,6 @@
     <string name="home_next_up_max_days_disabled">無効</string>
     <string name="preference_enable_ass">ASS 字幕の直接再生</string>
     <string name="preference_enable_pgs_description">無効にするとトランスコードが必要になります</string>
-    <string name="preference_enable_ass_description">実験的機能で、信頼性が失われる可能性あり</string>
     <plurals name="days">
         <item quantity="other">%1$s 日</item>
     </plurals>

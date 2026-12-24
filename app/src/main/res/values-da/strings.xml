@@ -669,7 +669,6 @@
     <string name="codec_level_manual">Manuel tilsidesættelse</string>
     <string name="preference_enable_ass">Afspil ASS-undertekster direkte</string>
     <string name="preference_enable_pgs_description">Kræver transkodning, når den er deaktiveret</string>
-    <string name="preference_enable_ass_description">Eksperimentel funktion, er muligvis ikke pålidelig</string>
     <plurals name="days">
         <item quantity="one">%1$s dag</item>
         <item quantity="other">%1$s dage</item>

@@ -654,7 +654,6 @@
     <string name="user_hevc_level">Узровень H.265 (HEVC)</string>
     <string name="preference_codecs">Медыякодэкі</string>
     <string name="playback_info">Інфармацыя пра прайграванне</string>
-    <string name="preference_enable_ass_description">Эксперыментальная функцыя, можа працаваць ненадзейна</string>
     <string name="lbl_3d">3D</string>
     <string name="lbl_date_show_added">Дата дадання серыяла</string>
     <string name="lbl_date_episode_added">Дата дадання эпізода</string>

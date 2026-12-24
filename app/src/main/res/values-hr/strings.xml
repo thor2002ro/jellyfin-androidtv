@@ -675,7 +675,6 @@
     <string name="home_next_up_max_days_disabled">Onemogućeno</string>
     <string name="preference_enable_ass">Izravna reprodukcija ASS titlova</string>
     <string name="preference_enable_pgs_description">Ako je onemogućeno, potrebno je transkodiranje</string>
-    <string name="preference_enable_ass_description">Eksperimentalna značajka, možda neće raditi pouzdano</string>
     <plurals name="days">
         <item quantity="one">%1$s dan</item>
         <item quantity="few">%1$s dana</item>

@@ -664,7 +664,6 @@
     <string name="codec_level_4_0">____ 4.0</string>
     <string name="preference_enable_ass">_____ _________ ASS ________</string>
     <string name="preference_enable_pgs_description">___________ ______________ _________ _______ ___________</string>
-    <string name="preference_enable_ass_description">சோதனைக்குரிய அம்சம்; நம்பகத்தன்மையுடன் செயல்படாமல் போகலாம்</string>
     <string name="auto">_____</string>
     <string name="hdr10_plus">HDR10+</string>
     <string name="dolby_vision_with_el">EL ____ ______ _____</string>

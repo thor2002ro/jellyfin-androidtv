@@ -660,7 +660,6 @@
     <string name="codec_level_4_0">Taso 4.0</string>
     <string name="preference_enable_ass">Suoratoista ASS-tekstitykset</string>
     <string name="preference_enable_pgs_description">Vaatii transkoodauksen kun deaktivoitu</string>
-    <string name="preference_enable_ass_description">Kokeellinen ominaisuus, ei välttämättä toimi aina</string>
     <string name="auto">Automaattinen</string>
     <plurals name="days">
         <item quantity="one">%1$s päivä</item>
