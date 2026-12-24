@@ -108,7 +108,8 @@ public class VideoPlayerAdapter extends PlayerAdapter {
     }
 
     public boolean hasSubs() {
-        return StreamHelper.getSubtitleStreams(playbackController.getCurrentMediaSource()).size() > 0;
+        return org.jellyfin.androidtv.ui.itemdetail.SubtitleDownload.allowed(playbackController.getCurrentlyPlayingItem())
+                || !StreamHelper.getSubtitleStreams(playbackController.getCurrentMediaSource()).isEmpty();
     }
 
     @OptIn(markerClass = UnstableApi.class)

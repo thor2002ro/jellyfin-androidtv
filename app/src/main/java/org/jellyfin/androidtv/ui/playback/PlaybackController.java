@@ -392,6 +392,16 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         mCurrentPosition = newPos != -1 ? newPos : mCurrentPosition;
     }
 
+    private boolean pauseAfterSubtitleReload;
+
+    public void playDownloadedSubtitle(BaseItemDto item, MediaSourceInfo source, int index) {
+        boolean paused = isPaused();
+        TrackSelectionResolver.storeSelectedSubtitleTrack(item, source, videoQueueManager.getValue(), index);
+        stop();
+        pauseAfterSubtitleReload = paused;
+        play(mCurrentPosition, index);
+    }
+
     public void play(long position) {
         play(position, null);
     }
@@ -861,6 +871,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     private void stop(boolean cancelLiveTvRetry) {
+        pauseAfterSubtitleReload = false;
         interactionTracker.notifyPlaybackState(false);
         if (cancelLiveTvRetry) cancelLiveTvErrorRetry();
         refreshCurrentPosition();
@@ -1270,6 +1281,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 eligibleAudioTrack = getCurrentMediaSource().getDefaultAudioStreamIndex();
             }
             switchAudioStream(eligibleAudioTrack, false);
+        }
+        if (pauseAfterSubtitleReload) {
+            pauseAfterSubtitleReload = false;
+            pause();
         }
     }
 
