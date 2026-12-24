@@ -4,7 +4,9 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.playback.exoplayer"
-	compileSdk = libs.versions.android.compileSdk.get().toInt()
+	compileSdk {
+		fromVersionCatalog(libs.versions.android.compileSdk)
+	}
 	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
@@ -40,6 +42,7 @@ dependencies {
 	implementation(libs.androidx.media3.decoder.ffmpeg)
 	implementation(libs.androidx.media3.ui)
 	implementation(libs.libass.media3)
+	implementation(libs.libass.provider)
 
 	// Logging
 	implementation(libs.timber)
