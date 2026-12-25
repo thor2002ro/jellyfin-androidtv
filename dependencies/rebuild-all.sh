@@ -11,7 +11,7 @@ repository_root="$(cd "${dependencies_dir}/.." && pwd)"
 #
 # libass Media3 adapter ─────────> Jellyfin app
 # libdovi Android module ────────> Jellyfin app
-"${dependencies_dir}/libass-android/rebuild-libass-wsl.sh"
+"${dependencies_dir}/libass-android/rebuild-libass.sh"
 "${dependencies_dir}/libdovi-android/rebuild-libdovi-wsl.sh"
 "${dependencies_dir}/mpv-android-lib/build.sh"
 "${dependencies_dir}/jellyfin-androidx-media/build.sh"
