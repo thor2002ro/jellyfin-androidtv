@@ -22,19 +22,18 @@ class LibMPVExternalSubtitleTests : FunSpec({
 		"https://server/video.m3u8", listOf(requested, other), selectedSubtitleStreamIndex = 0,
 	)
 
-	test("external subtitles load asynchronously without selecting a late result on their own") {
+	test("only the selected external subtitle loads at startup") {
 		val backend = subtitleBackend(stream)
 		val commands = mutableListOf<List<String>>()
-		every { backend["runCommand"](anyVararg<String>()) } answers {
+		every { backend["enqueueCommand"](anyVararg<String>()) } answers {
 			commands += firstArg<Array<String>>().toList()
-			true
+			1L
 		}
 		backend.callPrivate("addExternalSubtitles")
 		backend.callPrivate("addExternalSubtitles")
 
 		commands shouldBe listOf(
-			listOf("async", "sub-add", requested.url, "auto+forced+default", "Romanian", "ron"),
-			listOf("async", "sub-add", other.url, "auto", "English", "eng"),
+			listOf("sub-add", requested.url, "auto+forced+default", "Romanian", "ron"),
 		)
 		backend.getField("pendingInitialTrackTypes") shouldBe setOf(TrackType.SUBTITLE)
 	}
@@ -47,8 +46,10 @@ class LibMPVExternalSubtitleTests : FunSpec({
 		val sourceStream = stream.copy(tracks = sourceTracks)
 		val backend = subtitleBackend(sourceStream)
 		val selections = mutableListOf<Pair<String, String>>()
-		every { backend["setProperty"](any<String>(), any<String>()) } answers {
-			selections += firstArg<String>() to secondArg<String>()
+		every { backend["enqueueCommand"](anyVararg<String>()) } answers {
+			val args = firstArg<Array<String>>()
+			if (args.first() == "set") selections += args[1] to args[2]
+			1L
 		}
 		backend.setField("pendingInitialTrackTypes", mutableSetOf(TrackType.SUBTITLE))
 		backend.setTracks(externalTrack(7, other.url))
@@ -68,8 +69,10 @@ class LibMPVExternalSubtitleTests : FunSpec({
 	test("a default subtitle loads later without overriding a newer subtitle-off choice") {
 		val backend = subtitleBackend(stream.copy(conversionMethod = MediaConversionMethod.None, selectedSubtitleStreamIndex = null))
 		val selections = mutableListOf<Pair<String, String>>()
-		every { backend["setProperty"](any<String>(), any<String>()) } answers {
-			selections += firstArg<String>() to secondArg<String>()
+		every { backend["enqueueCommand"](anyVararg<String>()) } answers {
+			val args = firstArg<Array<String>>()
+			if (args.first() == "set") selections += args[1] to args[2]
+			1L
 		}
 		backend.callPrivate("addExternalSubtitles")
 		backend.setTracks(externalTrack(9, requested.url))
@@ -89,13 +92,23 @@ private fun subtitleBackend(stream: PlayableMediaStream): LibMPVBackend = mockk<
 	setField("externalSubtitlesAdded", false)
 	setField("tracks", emptyList<Any>())
 	setField("pendingInitialTrackTypes", mutableSetOf<TrackType>())
+	every { this@apply["requestExternalSubtitle"](any<ExternalSubtitle>()) } answers { callOriginal() }
 	every { this@apply["addExternalSubtitles"]() } answers { callOriginal() }
 	every { this@apply["applyInitialTrackSelection"]() } answers { callOriginal() }
 	every { this@apply["applyInitialTrackSelection"](any<PlayableMediaStream>(), any<TrackType>(), any<Int>()) } answers { callOriginal() }
 	every { this@apply["findTrack"](any<PlayableMediaStream>(), any<TrackType>(), any<Int>()) } answers { callOriginal() }
 	every { this@apply["parseTracks"](any<MPVNode>()) } answers { callOriginal() }
-	every { this@apply["refreshTracks"]() } returns Unit
-	every { this@apply["runCommand"](anyVararg<String>()) } returns true
+	setField("pendingAdds", mutableMapOf<Long, Int>())
+	setField("subtitleFiles", mutableMapOf<Int, java.io.File>())
+	every { this@apply["queueSubtitle"](any<ExternalSubtitle>(), any<String>()) } answers { callOriginal() }
+	every { this@apply["startSubtitleDownload"](any<ExternalSubtitle>()) } answers {
+		val sub = firstArg<ExternalSubtitle>()
+		this@apply.callPrivate("queueSubtitle", sub, sub.url)
+		Unit
+	}
+	every { this@apply["cancelPendingSubtitle"]() } answers { callOriginal() }
+	every { this@apply["runCommand"](anyVararg<String>()) } answers { callOriginal() }
+	every { this@apply["enqueueCommand"](anyVararg<String>()) } returns 1L
 }
 
 private fun externalTrack(id: Long, url: String) = MPVNode.MapNode(mapOf(

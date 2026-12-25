@@ -4,7 +4,9 @@ plugins {
 
 android {
 	namespace = "org.jellyfin.playback.mpv"
-	compileSdk = libs.versions.android.compileSdk.get().toInt()
+	compileSdk {
+		fromVersionCatalog(libs.versions.android.compileSdk)
+	}
 	ndkVersion = libs.versions.android.ndk.get()
 
 	defaultConfig {
@@ -34,6 +36,7 @@ dependencies {
 	implementation(libs.kotlinx.coroutines)
 	api(libs.mpv.android.lib)
 	implementation(libs.timber)
+	implementation(libs.okhttp)
 	coreLibraryDesugaring(libs.android.desugar)
 
 	testImplementation(libs.kotest.runner.junit5)

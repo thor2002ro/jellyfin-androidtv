@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import org.jellyfin.playback.core.PlaybackBufferOptions
 import org.jellyfin.playback.core.playbackCacheCeiling
 import org.jellyfin.playback.core.backend.BasePlayerBackend
@@ -70,6 +71,7 @@ import org.jellyfin.playback.dovi.doviDecision
 import org.jellyfin.playback.dovi.requiresHardwareVideoDecoder
 import org.jellyfin.playback.dovi.toPlaybackDoviTransformStats
 import timber.log.Timber
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -198,14 +200,13 @@ internal fun doviMpvEndAction(
 	else -> DoviMpvEndAction.FINISH
 }
 
-private data class LibMPVTrack(
+internal data class LibMPVTrack(
 	val id: Int,
 	val type: TrackType,
 	val title: String?,
 	val language: String?,
 	val codec: String?,
 	val isSelected: Boolean,
-	val ffIndex: Int?,
 	val isExternal: Boolean,
 	val externalFilename: String?,
 	val sourceChannels: Int?,
@@ -217,6 +218,7 @@ class LibMPVBackend(
 	private val playbackOptionsProvider: (() -> LibMPVPlaybackOptions)? = null,
 	private val gpuApiVersionProvider: (String) -> String? = { null },
 	private val languageMatcher: ((String?, String?) -> Boolean)? = null,
+	subtitleClient: () -> OkHttpClient = { OkHttpClient() },
 ) : BasePlayerBackend(), TrackSelectionBackend, SurfaceHolder.Callback {
 	private companion object {
 		const val TICK_INTERVAL_MS = 250L
@@ -370,6 +372,11 @@ class LibMPVBackend(
 	private var initialStartPosition = Duration.ZERO
 	private var endReported = false
 	private var externalSubtitlesAdded = false
+	private var pendingExternalIndex: Int? = null
+	private val downloads = SubtitleDownloads(subtitleOverlayScope, subtitleClient)
+	private val subtitleFiles = mutableMapOf<Int, File>()
+	private var pendingSidRequest: Long? = null
+	private val pendingAdds = mutableMapOf<Long, Int>()
 	private var loadRequested = false
 	private var activePlaylistEntryId: Long? = null
 	private var fileLoaded = false
@@ -391,6 +398,8 @@ class LibMPVBackend(
 	private val nvidiaFallbackResync = LibMPVNvidiaFallbackResyncState()
 	private val appliedNvidiaFallbackOptions = mutableSetOf<String>()
 	private var tracks = emptyList<LibMPVTrack>()
+	private var audioSources = emptyMap<Int, MediaStreamAudioTrack>()
+	private var embeddedSubtitleSources = emptyMap<Int, MediaStreamSubtitleTrack>()
 	private var notifiedTracks = emptyList<LibMPVTrack>()
 	private val pendingInitialTrackTypes = mutableSetOf<TrackType>()
 	private val appliedPresetOptions = mutableSetOf<String>()
@@ -755,7 +764,7 @@ class LibMPVBackend(
 		val changed = libMPVSubtitleOverlayModeChanged(nativeSubtitleModeActive, active)
 		nativeSubtitleModeActive = active
 		if (active) {
-			if (changed) setProperty("sub-visibility", "yes")
+			if (changed) runCommand("set", "sub-visibility", "yes")
 			if (nativeSubtitleJob?.isActive != true) startNativeSubtitleOverlay()
 		} else if (changed) {
 			stopNativeSubtitleOverlay()
@@ -861,6 +870,7 @@ class LibMPVBackend(
 		scrubbing.reset()
 		endReported = false
 		externalSubtitlesAdded = false
+		resetSubtitleLoads()
 		loadRequested = true
 		activePlaylistEntryId = null
 		fileLoaded = false
@@ -875,6 +885,8 @@ class LibMPVBackend(
 		seeking = false
 		terminalState = null
 		tracks = emptyList()
+		audioSources = emptyMap()
+		embeddedSubtitleSources = emptyMap()
 		notifiedTracks = emptyList()
 		pendingInitialTrackTypes.clear()
 		if (stream.conversionMethod == MediaConversionMethod.None) {
@@ -1010,6 +1022,7 @@ class LibMPVBackend(
 		val stoppedPosition = getPositionInfo()
 		lastPositionInfo = stoppedPosition
 		runCommand("stop")
+		resetSubtitleLoads()
 		stopNativeSubtitleOverlay()
 		currentStream = null
 		updateNativeSubtitleOverlayMode()
@@ -1022,6 +1035,8 @@ class LibMPVBackend(
 		seeking = false
 		terminalState = PlayState.STOPPED
 		tracks = emptyList()
+		audioSources = emptyMap()
+		embeddedSubtitleSources = emptyMap()
 		notifiedTracks = emptyList()
 		pendingInitialTrackTypes.clear()
 		lastTickPosition = Duration.ZERO
@@ -1061,6 +1076,7 @@ class LibMPVBackend(
 		playerLoader.close()
 		playerSetup.completeExceptionally(IllegalStateException("MPV backend was released"))
 		currentStream = null
+		resetSubtitleLoads()
 		subtitleOverlayScope.cancel()
 		terminalState = PlayState.STOPPED
 		released = true
@@ -1571,6 +1587,17 @@ class LibMPVBackend(
 		when (eventId) {
 			MPV.mpvEvent.MPV_EVENT_COMMAND_REPLY -> {
 				val command = data["command"]?.asString()
+				if (command == "set" && pendingSidRequest != null && pendingSidRequest == data["request-id"]?.asInt()) {
+					pendingSidRequest = null
+					if (data["error"]?.asString() != "success") pendingExternalIndex?.let { failSubtitle(it, discardFile = false) }
+					return@onPlayerEvent
+				}
+				if (command == "sub-add") {
+					val id = data["request-id"]?.asInt() ?: return@onPlayerEvent
+					val index = pendingAdds.remove(id) ?: return@onPlayerEvent
+					if (data["error"]?.asString() != "success") failSubtitle(index)
+					return@onPlayerEvent
+				}
 				// A delayed failure must not undo a newer request of the same kind.
 				if (!commandRequests.isCurrent(command, data["request-id"]?.asInt())) return@onPlayerEvent
 				val error = data["error"]?.asString()
@@ -1612,7 +1639,6 @@ class LibMPVBackend(
 				terminalState = null
 				applyShieldFallbackIfNeeded()
 				addExternalSubtitles()
-				refreshTracks()
 				if (rejectDoviSoftwareFallback(currentHardwareDecoder())) return@onPlayerEvent
 				applyInitialTrackSelection()
 				applySubtitleStyle(subtitleStyle)
@@ -1855,37 +1881,104 @@ class LibMPVBackend(
 		if (externalSubtitlesAdded) return
 		externalSubtitlesAdded = true
 		val stream = currentStream ?: return
-		if (stream.externalSubtitles.any { shouldSelectExternalSubtitle(it, stream.selectedSubtitleStreamIndex) }) {
-			pendingInitialTrackTypes += TrackType.SUBTITLE
+		val subtitle = stream.externalSubtitles.lastOrNull {
+			shouldSelectExternalSubtitle(it, stream.selectedSubtitleStreamIndex)
+		} ?: return
+		requestExternalSubtitle(subtitle)
+	}
+
+	private fun resetSubtitleLoads() {
+		downloads.cancel()
+		pendingExternalIndex = null
+		pendingSidRequest = null
+		pendingAdds.clear()
+		subtitleFiles.values.forEach(::deleteSubtitleFile)
+		subtitleFiles.clear()
+	}
+
+	private fun deleteSubtitleFile(file: File) {
+		playerWorker.execute { file.delete() }
+	}
+
+	private fun failSubtitle(index: Int, discardFile: Boolean = true) {
+		if (discardFile) subtitleFiles.remove(index)?.let(::deleteSubtitleFile)
+		if (pendingExternalIndex != index) return
+		Timber.w("Failed to load subtitle stream %d", index)
+		pendingExternalIndex = null
+		pendingInitialTrackTypes -= TrackType.SUBTITLE
+		notifyTracksChanged()
+	}
+
+	private fun requestExternalSubtitle(subtitle: ExternalSubtitle): Boolean {
+		externalSubtitlesAdded = true
+		if (pendingExternalIndex == subtitle.index) return true
+		cancelDownload()
+		pendingSidRequest = null
+		pendingExternalIndex = subtitle.index
+		pendingInitialTrackTypes += TrackType.SUBTITLE
+		notifyTracksChanged()
+		if (subtitle.index in pendingAdds.values) return true
+		if (!subtitle.url.startsWith("https://", true) && !subtitle.url.startsWith("http://", true)) {
+			return queueSubtitle(subtitle, subtitle.url)
 		}
-		stream.externalSubtitles.sortedBy { subtitle -> subtitle.index }.forEach { subtitle ->
-			val flags = buildString {
-				// Select through track-list updates, so late loads cannot override a newer user choice.
-				append("auto")
-				if (subtitle.isForced) append("+forced")
-				if (subtitle.isDefault) append("+default")
+		startSubtitleDownload(subtitle)
+		return true
+	}
+
+	private fun startSubtitleDownload(subtitle: ExternalSubtitle) {
+		downloads.start(subtitle, { appContext.cacheDir }) { file ->
+			if (file == null) {
+				failSubtitle(subtitle.index)
+				false
+			} else {
+				subtitleFiles[subtitle.index] = file
+				queueSubtitle(subtitle, file.absolutePath)
 			}
-			runCommand(
-				"sub-add",
-				subtitle.url,
-				flags,
-				subtitle.title.orEmpty(),
-				subtitle.language.orEmpty(),
-			)
 		}
 	}
 
-	private fun refreshTracks() {
-		player.getPropertyNode("track-list")?.let(::updateTracks)
+	private fun queueSubtitle(subtitle: ExternalSubtitle, path: String): Boolean {
+		val flags = buildString {
+			append("auto")
+			if (subtitle.isForced) append("+forced")
+			if (subtitle.isDefault) append("+default")
+		}
+		val request = enqueueCommand("sub-add", path, flags, subtitle.title.orEmpty(), subtitle.language.orEmpty())
+		if (request == null) {
+			failSubtitle(subtitle.index)
+			return false
+		}
+		pendingAdds[request] = subtitle.index
+		return true
 	}
 
 	private fun updateTracks(node: MPVNode, notify: Boolean = true) {
 		val updatedTracks = parseTracks(node)
-		val audioChanged = updatedTracks.firstOrNull { it.type == TrackType.AUDIO && it.isSelected }?.id !=
-			tracks.firstOrNull { it.type == TrackType.AUDIO && it.isSelected }?.id
-		if (audioChanged) setSurroundBoostFilter(null)
+		val audio = updatedTracks.firstOrNull { it.type == TrackType.AUDIO && it.isSelected }
+		val previousAudio = tracks.firstOrNull { it.type == TrackType.AUDIO && it.isSelected }
+		if (audio?.id != previousAudio?.id) setSurroundBoostFilter(null)
 		tracks = updatedTracks
-		if (!audioChanged) updateSurroundVolumeBoost()
+		audioSources = currentStream?.let { stream ->
+			mapMpvAudioTracks(
+				stream.tracks.filterIsInstance<MediaStreamAudioTrack>(),
+				updatedTracks.filter { it.type == TrackType.AUDIO },
+				languageMatcher,
+				stream.selectedAudioStreamIndex.takeIf { stream.conversionMethod != MediaConversionMethod.None },
+			)
+		}.orEmpty()
+		embeddedSubtitleSources = currentStream?.let { stream ->
+			mapMpvEmbeddedSubtitles(stream.tracks.filterIsInstance<MediaStreamSubtitleTrack>(), updatedTracks, languageMatcher)
+		}.orEmpty()
+		val pending = pendingExternalIndex
+		if (pending != null && currentStream?.let { findTrack(it, TrackType.SUBTITLE, pending) }?.isSelected == true) {
+			pendingInitialTrackTypes -= TrackType.SUBTITLE
+			pendingExternalIndex = null
+			pendingSidRequest = null
+		}
+		pendingAdds.entries.removeAll { (_, index) ->
+			currentStream?.let { findTrack(it, TrackType.SUBTITLE, index) } != null
+		}
+		if (audio?.id == previousAudio?.id && audio != previousAudio) updateSurroundVolumeBoost()
 		updateNativeSubtitleOverlayMode()
 		if (notify && updatedTracks != notifiedTracks) {
 			notifiedTracks = updatedTracks
@@ -1908,9 +2001,11 @@ class LibMPVBackend(
 			language = map["lang"]?.asString(),
 			codec = map["codec"]?.asString(),
 			isSelected = map["selected"]?.asBoolean() == true,
-			ffIndex = map["ff-index"]?.asInt()?.toInt(),
 			isExternal = map["external"]?.asBoolean() == true,
-			externalFilename = map["external-filename"]?.asString(),
+			externalFilename = map["external-filename"]?.asString()?.let { path ->
+				val index = subtitleFiles.entries.firstOrNull { it.value.absolutePath == path }?.key
+				if (index == null) path else currentStream?.externalSubtitles?.firstOrNull { it.index == index }?.url
+			},
 			sourceChannels = map["demux-channel-count"]?.asInt()?.toInt(),
 		)
 	}
@@ -1920,7 +2015,7 @@ class LibMPVBackend(
 		pendingInitialTrackTypes.toList().forEach { type ->
 			val streamIndex = when (type) {
 				TrackType.AUDIO -> stream.selectedAudioStreamIndex
-				TrackType.SUBTITLE -> stream.selectedSubtitleStreamIndex
+				TrackType.SUBTITLE -> pendingExternalIndex ?: stream.selectedSubtitleStreamIndex
 					?: stream.externalSubtitles.lastOrNull { it.isDefault }?.index
 			} ?: return@forEach
 			if (applyInitialTrackSelection(stream, type, streamIndex)) pendingInitialTrackTypes -= type
@@ -1933,95 +2028,128 @@ class LibMPVBackend(
 		streamIndex: Int,
 	): Boolean {
 		if (type == TrackType.SUBTITLE && streamIndex < 0) {
-			setProperty("sid", "no")
+			runCommand("set", "sid", "no")
 			return true
 		}
 
-		val track = findTrack(stream, type, streamIndex)
-		if (track == null) {
-			// External subtitles may finish out of order; wait for the requested URL, not any subtitle.
-			if (type == TrackType.SUBTITLE && stream.externalSubtitles.any { it.index == streamIndex }) return false
-			if (tracks.none { it.type == type }) return false
-			Timber.w("Could not find initial %s stream index %d", type.name.lowercase(), streamIndex)
-			return true
-		}
+		// Track discovery can be partial. Retry on the next track-list event.
+		val track = findTrack(stream, type, streamIndex) ?: return false
 		if (track.isSelected) return true
-		setProperty(type.selectionProperty, track.id.toString())
+		if (type == TrackType.SUBTITLE) {
+			pendingSidRequest = enqueueCommand("set", "sid", track.id.toString())
+			if (pendingSidRequest == null) {
+				failSubtitle(streamIndex, discardFile = false)
+				return true
+			}
+		} else setProperty(type.selectionProperty, track.id.toString())
 		Timber.i("Applied initial %s stream index %d as MPV track %d", type.name.lowercase(), streamIndex, track.id)
 		return true
 	}
 
 	private fun findTrack(stream: PlayableMediaStream, type: TrackType, streamIndex: Int): LibMPVTrack? {
-		val selectable = tracks.filter { track -> track.type == type }
-
-		if (type == TrackType.SUBTITLE) {
-			val external = stream.externalSubtitles.firstOrNull { subtitle -> subtitle.index == streamIndex }
-			if (external != null) {
-				return selectable.firstOrNull { track -> track.matchesExternalSubtitle(external, languageMatcher) }
-			}
+		if (type == TrackType.AUDIO) {
+			return tracks.firstOrNull { it.type == type && audioSources[it.id]?.index == streamIndex }
 		}
-		selectable.firstOrNull { track -> track.ffIndex == streamIndex }?.let { return it }
-
-		val sourceIndex = stream.mpvSourceTracks(type).indexOfFirst { source -> source.index == streamIndex }
-		return selectable.getOrNull(sourceIndex)
+		val external = stream.externalSubtitles.firstOrNull { it.index == streamIndex }
+		return tracks.firstOrNull { track ->
+			track.type == type && if (external != null) track.matchesExternalSubtitle(external, languageMatcher)
+			else !track.isExternal && embeddedSubtitleSources[track.id]?.index == streamIndex
+		}
 	}
 
 	override fun getAvailableTracks(type: TrackType): List<PlayerTrack> {
 		val stream = currentStream
 		val sourceTracks = stream?.mpvSourceTracks(type).orEmpty()
 		val selectable = tracks.filter { track -> track.type == type }
+		val pending = if (type != TrackType.SUBTITLE) null else pendingExternalIndex
+			?: stream?.takeUnless { externalSubtitlesAdded }?.externalSubtitles?.lastOrNull {
+				shouldSelectExternalSubtitle(it, stream.selectedSubtitleStreamIndex)
+			}?.index
 		val availableTracks = selectable.mapIndexed { index, track ->
-			val source = stream?.sourceTrackFor(track, index, sourceTracks)
+			val source = stream?.sourceTrackFor(track, sourceTracks)
+			val streamIndex = source?.index ?: if (type == TrackType.SUBTITLE && track.isExternal) {
+				stream?.externalSubtitles?.firstOrNull { track.matchesExternalSubtitle(it, languageMatcher) }?.index
+			} else null
 			PlayerTrack(
 				index = index,
 				type = type,
 				label = track.title ?: source.label(),
 				language = track.language ?: source.language(),
 				codec = track.codec ?: source?.codec,
-				isSelected = track.isSelected,
-				streamIndex = source?.index ?: track.ffIndex.takeUnless {
-					track.type == TrackType.SUBTITLE && track.isExternal
-				},
+				isSelected = if (pending == null) track.isSelected else streamIndex == pending,
+				streamIndex = streamIndex,
 				trackIndex = track.id,
 			)
 		}
 		if (type != TrackType.SUBTITLE) return availableTracks
-		return availableTracks.sortedBy { track -> track.streamIndex ?: Int.MAX_VALUE }
+		// Reserve high indices so newly loaded native tracks cannot shift an open menu's choices.
+		val unloaded = stream?.externalSubtitles.orEmpty().mapIndexedNotNull { ordinal, subtitle ->
+			if (selectable.any { it.matchesExternalSubtitle(subtitle, languageMatcher) }) return@mapIndexedNotNull null
+			PlayerTrack(
+				index = Int.MAX_VALUE - ordinal,
+				type = type,
+				label = subtitle.title,
+				language = subtitle.language,
+				codec = sourceTracks.firstOrNull { it.index == subtitle.index }?.codec,
+				isSelected = pending == subtitle.index,
+				streamIndex = subtitle.index,
+			)
+		}
+		return (availableTracks + unloaded).sortedBy { track -> track.streamIndex ?: Int.MAX_VALUE }
 	}
 
 	override fun selectTrack(type: TrackType, index: Int): Boolean {
-		pendingInitialTrackTypes -= type
 		val stream = currentStream ?: return false
 		if (type == TrackType.SUBTITLE && index == -1) {
 			if (!stream.allowsLocalSubtitleDisable()) return false
-			setProperty("sid", "no")
-			refreshTracks()
+			cancelPendingSubtitle()
 			nativeSubtitleView?.clear()
-			return true
+			return runCommand("set", "sid", "no")
 		}
-		refreshTracks()
-		val track = tracks.filter { candidate -> candidate.type == type }.getOrNull(index) ?: return false
 		val sourceTracks = stream.mpvSourceTracks(type)
-		val sourceTrack = stream.sourceTrackFor(track, index, sourceTracks)
+		if (type == TrackType.SUBTITLE && index >= 0) {
+			val external = stream.externalSubtitles.getOrNull(Int.MAX_VALUE - index)
+			if (external != null) {
+				val source = sourceTracks.firstOrNull { it.index == external.index }
+				if (!stream.allowsLocalTrackSelection(type, source)) return false
+				val loaded = findTrack(stream, type, external.index) ?: return requestExternalSubtitle(external)
+				cancelPendingSubtitle()
+				return runCommand("set", "sid", loaded.id.toString())
+			}
+		}
+		val track = tracks.filter { it.type == type }.getOrNull(index) ?: return false
+		val sourceTrack = stream.sourceTrackFor(track, sourceTracks)
 		if (!stream.allowsLocalTrackSelection(type, sourceTrack)) return false
-		setProperty(type.selectionProperty, track.id.toString())
-		refreshTracks()
+		if (type == TrackType.SUBTITLE) {
+			cancelPendingSubtitle()
+			return runCommand("set", "sid", track.id.toString())
+		}
+		pendingInitialTrackTypes -= type
+		if (!track.isSelected) setProperty(type.selectionProperty, track.id.toString())
 		return true
+	}
+
+	private fun cancelDownload() = downloads.cancel()
+
+	private fun cancelPendingSubtitle() {
+		externalSubtitlesAdded = true
+		pendingSidRequest = null
+		cancelDownload()
+		pendingInitialTrackTypes -= TrackType.SUBTITLE
+		pendingExternalIndex = null
+		notifyTracksChanged()
 	}
 
 	private fun PlayableMediaStream.sourceTrackFor(
 		track: LibMPVTrack,
-		ordinal: Int,
 		sourceTracks: List<MediaStreamTrack>,
 	): MediaStreamTrack? {
-		if (track.type == TrackType.SUBTITLE && track.isExternal) {
-			val external = externalSubtitles.firstOrNull { subtitle ->
-				track.matchesExternalSubtitle(subtitle, languageMatcher)
-			} ?: return null
-			return sourceTracks.firstOrNull { source -> source.index == external.index }
-		}
-		track.ffIndex?.let { index -> sourceTracks.firstOrNull { source -> source.index == index }?.let { return it } }
-		return sourceTracks.getOrNull(ordinal)
+		if (track.type == TrackType.AUDIO) return audioSources[track.id]
+		if (!track.isExternal) return embeddedSubtitleSources[track.id]
+		val external = externalSubtitles.firstOrNull { subtitle ->
+			track.matchesExternalSubtitle(subtitle, languageMatcher)
+		} ?: return null
+		return sourceTracks.firstOrNull { source -> source.index == external.index }
 	}
 
 	private fun setOption(name: String, value: String): Boolean =
@@ -2046,14 +2174,19 @@ class LibMPVBackend(
 			.onFailure { error -> Timber.w(error, "Unable to set MPV property %s", name) }
 	}
 
-	private fun runCommand(vararg command: String): Boolean = playerReady && runCatching {
-		// True means accepted; the observer handles failures after execution.
-		val requestId = commandRequests.nextId()
-		check(player.commandAsync(requestId, *command)) { "Unable to queue libMPV command" }
-		commandRequests.accepted(command.first(), requestId)
-	}.onFailure { error ->
-		Timber.e(error, "MPV command failed: %s", command.firstOrNull())
-	}.isSuccess
+	private fun runCommand(vararg command: String): Boolean = enqueueCommand(*command) != null
+
+	private fun enqueueCommand(vararg command: String): Long? {
+		if (!playerReady) return null
+		return runCatching {
+			val requestId = commandRequests.nextId()
+			check(player.commandAsync(requestId, *command)) { "Unable to queue libMPV command" }
+			commandRequests.accepted(command.first(), requestId)
+			requestId
+		}.onFailure { error ->
+			Timber.e(error, "MPV command failed: %s", command.firstOrNull())
+		}.getOrNull()
+	}
 
 	private fun onPlayerEvent(generation: Long, block: () -> Unit) {
 		if (generation != playerGeneration) return
@@ -2081,7 +2214,7 @@ private fun MediaStreamTrack?.label(): String? = when (this) {
 	else -> null
 }
 
-private fun MediaStreamTrack?.language(): String? = when (this) {
+internal fun MediaStreamTrack?.language(): String? = when (this) {
 	is MediaStreamAudioTrack -> language
 	is MediaStreamSubtitleTrack -> language
 	else -> null
@@ -2089,7 +2222,7 @@ private fun MediaStreamTrack?.language(): String? = when (this) {
 
 private fun String?.matchesExternalUrl(url: String): Boolean {
 	if (this == null) return false
-	return this == url || substringBefore('#').substringBefore('?') == url.substringBefore('#').substringBefore('?')
+	return substringBefore('#') == url.substringBefore('#')
 }
 
 private fun LibMPVTrack.matchesExternalSubtitle(

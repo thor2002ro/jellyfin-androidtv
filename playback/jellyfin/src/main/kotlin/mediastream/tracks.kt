@@ -89,11 +89,11 @@ private fun getVideoTrack(stream: MediaStream): MediaStreamVideoTrack? {
 	)
 }
 
-private fun getSubtitleTrack(stream: MediaStream): MediaStreamSubtitleTrack? {
-	val codec = stream.codec ?: return null
+private fun getSubtitleTrack(stream: MediaStream): MediaStreamSubtitleTrack {
+	// Keep the server index and delivery method even when Jellyfin omits the codec.
 	return MediaStreamSubtitleTrack(
 		index = stream.index,
-		codec = codec,
+		codec = stream.codec.orEmpty(),
 		language = stream.language,
 		title = stream.displayTitle,
 		isExternal = stream.deliveryMethod == SubtitleDeliveryMethod.EXTERNAL,

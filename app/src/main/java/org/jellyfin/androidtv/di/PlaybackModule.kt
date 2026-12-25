@@ -168,6 +168,7 @@ private fun Scope.createLibMPVBackend(): LibMPVBackend {
 		playbackOptionsProvider = { userPreferences.detectedMPVPlaybackOptions(androidContext()) },
 		gpuApiVersionProvider = { api -> DeviceGraphicsInfoProvider.getNow()?.apiVersion(api) },
 		languageMatcher = ::languageCodesMatch,
+		subtitleClient = { get<OkHttpFactory>().createClient(get<HttpClientOptions>().copy(requestTimeout = Duration.ZERO)) },
 	)
 }
 
