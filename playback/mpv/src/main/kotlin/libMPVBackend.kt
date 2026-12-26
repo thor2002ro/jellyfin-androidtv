@@ -1585,6 +1585,22 @@ class LibMPVBackend(
 
 	private fun handleEvent(generation: Long, eventId: Int, data: MPVNode) = onPlayerEvent(generation) {
 		when (eventId) {
+			MPV.mpvEvent.MPV_EVENT_SET_PROPERTY_REPLY -> {
+				val property = data["property"]?.asString() ?: return@onPlayerEvent
+				val code = data["error-code"]?.asInt() ?: return@onPlayerEvent
+				if (code >= 0) return@onPlayerEvent
+				Timber.w("MPV property %s failed (%d): %s", property, code, data["error"]?.asString())
+				// Replies can arrive after a newer write. Use observed state, never replay the rejected value.
+				if (!playerReady || currentStream == null || terminalState != null) return@onPlayerEvent
+				when (property) {
+					"pause" -> {
+						val observed = observedProperties.string("pause") ?: return@onPlayerEvent
+						isPaused = observed == "yes"
+						publishPlayState()
+					}
+					"aid", "sid" -> notifyTracksChanged()
+				}
+			}
 			MPV.mpvEvent.MPV_EVENT_COMMAND_REPLY -> {
 				val command = data["command"]?.asString()
 				if (command == "set" && pendingSidRequest != null && pendingSidRequest == data["request-id"]?.asInt()) {
