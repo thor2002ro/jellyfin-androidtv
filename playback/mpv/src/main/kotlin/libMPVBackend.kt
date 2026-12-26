@@ -322,13 +322,9 @@ class LibMPVBackend(
 				val generation = playerGeneration
 				when {
 					message.startsWith("requested format:") -> onPlayerEvent(generation) {
-						openingPassthroughCodec = when (val format = message.substringAfterLast(' ')) {
-							"spdif-dtshd" -> "dts-hd"
-							"spdif-ac3", "spdif-eac3", "spdif-dts", "spdif-truehd" -> format.removePrefix("spdif-")
-							else -> null
-						}
+						if (!loadRequested) passthroughRetry.requested(message.substringAfterLast(' '))
 					}
-					level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR && "AudioTrack Init failed" in message ->
+					level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR && isAudioTrackInitFailure(message) ->
 						onPlayerEvent(generation, ::retryRejectedPassthrough)
 				}
 			}
@@ -349,9 +345,7 @@ class LibMPVBackend(
 
 	private var bufferOptions = PlaybackBufferOptions()
 	private var currentStream: PlayableMediaStream? = null
-	private var openingPassthroughCodec: String? = null
-	private var passthroughRetryItem: QueueEntry? = null
-	private var rejectedPassthroughCodec: String? = null
+	private val passthroughRetry = LibMPVPassthroughRetry()
 	private var surfaceView: PlayerSurfaceView? = null
 	private var surfaceHolder: SurfaceHolder? = null
 	private var surfaceAttached = false
@@ -835,13 +829,8 @@ class LibMPVBackend(
 	}
 
 	private fun retryRejectedPassthrough() {
-		val codec = openingPassthroughCodec ?: return
-		openingPassthroughCodec = null
 		val stream = currentStream ?: return
-		if (playbackRestarted || terminalState != null || passthroughRetryItem === stream.queueEntry) return
-
-		passthroughRetryItem = stream.queueEntry
-		rejectedPassthroughCodec = codec
+		val codec = passthroughRetry.reject(!loadRequested && !playbackRestarted && terminalState == null) ?: return
 		Timber.w("Retrying MPV startup after %s passthrough rejection", codec)
 		setMedia(stream, retryStart = initialStartPosition)
 	}
@@ -855,11 +844,10 @@ class LibMPVBackend(
 		stopNativeSubtitleOverlay()
 		clearVideoGeometry()
 		val forceRecreate = retryStart != null || currentStream?.queueEntry !== stream.queueEntry
-		openingPassthroughCodec = null
-		if (passthroughRetryItem !== stream.queueEntry) {
-			passthroughRetryItem = null
-			rejectedPassthroughCodec = null
-		}
+		passthroughRetry.begin(
+			sameEntry = currentStream?.queueEntry === stream.queueEntry,
+			sameStream = currentStream === stream,
+		)
 		currentStream = stream
 		playbackErrorOrigin = stream.errorOrigin
 		playbackErrorOrigin?.activate()
@@ -1025,6 +1013,7 @@ class LibMPVBackend(
 		resetSubtitleLoads()
 		stopNativeSubtitleOverlay()
 		currentStream = null
+		passthroughRetry.begin(sameEntry = false, sameStream = false)
 		updateNativeSubtitleOverlayMode()
 		activePlaylistEntryId = null
 		fileLoaded = false
@@ -1260,19 +1249,7 @@ class LibMPVBackend(
 		removedPresetOptions.forEach(::restoreOptionDefault)
 		removedOptions.forEach(::restoreCustomOption)
 		val runtimeOptions = linkedMapOf<String, String>().apply {
-			val rejectedCodec = rejectedPassthroughCodec
-				?.takeIf { passthroughRetryItem != null && currentStream?.queueEntry === passthroughRetryItem }
-			val options = if (rejectedCodec == null) playbackOptions else {
-				val codecs = playbackOptions.audioSpdif.split(',').filterNot {
-					it == rejectedCodec || (rejectedCodec.startsWith("dts") && it.startsWith("dts"))
-				}
-				val convert = playbackOptions.convertAudioToAc3 || playbackOptions.convertAudioToEac3
-				playbackOptions.copy(
-					audioSpdif = codecs.joinToString(","),
-					convertAudioToEac3 = convert && "eac3" in codecs,
-					convertAudioToAc3 = convert && "eac3" !in codecs && "ac3" in codecs,
-				)
-			}
+			val options = passthroughRetry.options(playbackOptions)
 			putAll(options.runtimeOptions(presetDirectory, vulkanSupported, effectiveVideoOutput))
 			putAll(fallbackOptions)
 		}
