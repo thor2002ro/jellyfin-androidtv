@@ -9,6 +9,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
+import timber.log.Timber
 
 object TrackSelectionResolver {
 	@JvmStatic
@@ -16,8 +17,16 @@ object TrackSelectionResolver {
 		item: BaseItemDto,
 		mediaSource: MediaSourceInfo?,
 		videoQueueManager: VideoQueueManager,
-	): Int? = getExplicitAudioStreamIndex(item, mediaSource)
-		?: findPreferredAudioStreamIndex(mediaSource, videoQueueManager)
+	): Int? {
+		val explicit = getExplicitAudioStreamIndex(item, mediaSource)
+		val selected = explicit ?: findPreferredAudioStreamIndex(mediaSource, videoQueueManager)
+		Timber.tag("AudioSelection").i(
+			"local item=%s explicit=%s queueLanguage=%s queueCodec=%s selected=%s",
+			item.id, explicit, videoQueueManager.getLastPlayedAudioLanguageIsoCode(),
+			videoQueueManager.getLastPlayedAudioCodec(), selected,
+		)
+		return selected
+	}
 
 	@JvmStatic
 	@JvmOverloads
@@ -175,7 +184,19 @@ object TrackSelectionResolver {
 				if (type == MediaStreamType.SUBTITLE && choice.index == -1) {
 					return TrackSelectionManager.TrackSelection(true, -1)
 				}
-				choice.match(streams, sameItem = id == item.id)?.let { stream ->
+				val match = choice.match(streams, sameItem = id == item.id)
+				if (type == MediaStreamType.AUDIO) {
+					val scope = when (id) {
+						item.id -> "item"
+						item.seasonId -> "season"
+						else -> "series"
+					}
+					Timber.tag("AudioSelection").i(
+						"saved item=%s scope=%s index=%s language=%s matched=%s",
+						item.id, scope, choice.index, choice.language, match?.index,
+					)
+				}
+				match?.let { stream ->
 					return TrackSelectionManager.TrackSelection(true, stream.index)
 				}
 				if (type == MediaStreamType.SUBTITLE && id == item.id && choice.isAutoTranslatedChoice && streams.isNotEmpty()) {
@@ -206,6 +227,9 @@ object TrackSelectionResolver {
 		} else TrackSelectionManager.getSelectedSubtitleTrackSelection(ids).trackIndex
 		if (type == MediaStreamType.SUBTITLE && index == -1) return TrackSelectionManager.TrackSelection(true, -1)
 		val stream = streams.firstOrNull { it.index == index } ?: return null
+		if (type == MediaStreamType.AUDIO) {
+			Timber.tag("AudioSelection").i("legacy item=%s index=%s language=%s", item.id, index, stream.language)
+		}
 		TrackSelectionManager.setTrackChoices(ids, type, TrackChoice.from(stream))
 		return TrackSelectionManager.TrackSelection(true, stream.index)
 	}

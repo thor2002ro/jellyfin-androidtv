@@ -189,6 +189,11 @@ class JellyfinMediaStreamResolver(
 				else -> null
 			}
 
+			Timber.tag("AudioSelection").i(
+				"final item=%s method=%s resolvedLocal=%s serverDefault=%s selected=%s",
+				baseItem.id, stream?.conversionMethod, resolvedMediaStreamOptions.audioStreamIndex,
+				mediaInfo.mediaSource.defaultAudioStreamIndex, stream?.selectedAudioStreamIndex,
+			)
 			negotiation.finish(mediaInfo.mediaSource, stream?.conversionMethod)
 
 			val acceptedMediaSourceId = mediaInfo.mediaSource.id
@@ -231,6 +236,8 @@ class JellyfinMediaStreamResolver(
 		mediaStreamOptions: JellyfinMediaStreamOptions,
 		profile: DeviceProfile,
 	): MediaInfo {
+		val requestedAudio = mediaStreamOptions.audioStreamIndex?.takeIf { it >= 0 }
+		Timber.tag("AudioSelection").i("PlaybackInfo request item=%s audio=%s", item.id, requestedAudio)
 		val response by api.mediaInfoApi.getPostedPlaybackInfo(
 			itemId = item.id,
 			data = PlaybackInfoDto(
@@ -242,7 +249,7 @@ class JellyfinMediaStreamResolver(
 				enableDirectPlay = playbackOptions.enableDirectPlay && !forceTranscoding,
 				enableDirectStream = playbackOptions.enableDirectStream && !forceTranscoding,
 				enableTranscoding = true,
-				audioStreamIndex = mediaStreamOptions.audioStreamIndex?.takeIf { it >= 0 },
+				audioStreamIndex = requestedAudio,
 				subtitleStreamIndex = mediaStreamOptions.subtitleStreamIndex,
 				allowVideoStreamCopy = !forceTranscoding,
 				allowAudioStreamCopy = true,
@@ -266,6 +273,12 @@ class JellyfinMediaStreamResolver(
 			"Failed to get media info for item ${item.id} source ${mediaSourceId}: media source missing in response"
 		}
 
+		val audioTracks = mediaSource.mediaStreams.orEmpty().filter { it.type == MediaStreamType.AUDIO }
+		Timber.tag("AudioSelection").i(
+			"PlaybackInfo response item=%s serverDefault=%s tracks=%s",
+			item.id, mediaSource.defaultAudioStreamIndex,
+			audioTracks.joinToString { "${it.index}:${it.language}/${it.codec} default=${it.isDefault} forced=${it.isForced}" },
+		)
 		return MediaInfo(
 			playSessionId = response.playSessionId.orEmpty(),
 			mediaSource = mediaSource.copy(
