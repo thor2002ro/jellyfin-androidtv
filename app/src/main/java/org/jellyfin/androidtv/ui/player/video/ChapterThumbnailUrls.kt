@@ -10,7 +10,7 @@ internal fun BaseItemDto.getChapterThumbnailUrls(
 	fillHeight: Int,
 ): List<String> = buildChapterItems()
 	.mapNotNull { chapter -> chapter.image }
-	.map { image ->
+	.mapNotNull { image ->
 		image.getUrl(
 			api = api,
 			fillWidth = fillWidth,

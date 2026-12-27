@@ -83,7 +83,7 @@ class BackgroundService(
 
 		// Get all backdrop urls
 		val backdropUrls = (baseItem.itemBackdropImages + baseItem.parentBackdropImages)
-			.map { it.getUrl(api, maxWidth = BACKDROP_MAX_WIDTH) }
+			.mapNotNull { it.getUrl(api, maxWidth = BACKDROP_MAX_WIDTH) }
 			.toSet()
 
 		loadBackgrounds(backdropUrls)

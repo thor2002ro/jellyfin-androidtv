@@ -55,7 +55,7 @@ internal class BrowseImagePrefetcher {
 		for (index in start until end) {
 			val item = adapter[index] as? BaseRowItem ?: continue
 			val image = item.getImage(prefetchImageType) ?: continue
-			urls.add(image.getUrl(api, maxWidth, maxHeight, null, null))
+			image.getUrl(api, maxWidth, maxHeight, null, null)?.let(urls::add)
 		}
 		cancelObsoleteImagePrefetches(requests, urls)
 		for (url in urls) {

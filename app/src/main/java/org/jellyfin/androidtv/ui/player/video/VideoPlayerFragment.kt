@@ -475,6 +475,7 @@ class VideoPlayerFragment : Fragment(), View.OnKeyListener {
 			scheduleDisplayModeRestore()
 			return
 		}
+		resumeAfterPause = false
 		notifyPlaybackChanged()
 		playbackManager.getService<PlaySessionService>()?.sendStopIfActive()
 		playbackManager.state.stop()

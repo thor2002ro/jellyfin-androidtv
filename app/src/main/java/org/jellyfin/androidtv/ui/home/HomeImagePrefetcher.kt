@@ -56,7 +56,7 @@ internal class HomeImagePrefetcher(
 				val imageWidth = (size.width.value * density).roundToInt().coerceAtLeast(1)
 				val imageHeight = (size.height.value * density).roundToInt().coerceAtLeast(1)
 				val image = config.image ?: continue
-				val url = image.getUrl(api, imageWidth, imageHeight)
+				val url = image.getUrl(api, imageWidth, imageHeight) ?: continue
 				permits.withPermit {
 					imageLoader.execute(ImageRequest.Builder(context).data(url).size(imageWidth, imageHeight).build())
 				}

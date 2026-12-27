@@ -68,7 +68,7 @@ fun BaseItemDto.getTrickplayImage(
 	val tileOffsetY = tileOffset / info.tileWidth
 
 	return TrickplayImage(
-		sheet = getTrickplayTileSheet(api, sourceUuid, info, sheetIndex, api.trickplayHeaders()),
+		sheet = getTrickplayTileSheet(api, sourceUuid, info, sheetIndex, api.trickplayHeaders()) ?: return null,
 		offsetX = tileOffsetX * info.width,
 		offsetY = tileOffsetY * info.height,
 		width = info.width,
@@ -88,7 +88,7 @@ fun BaseItemDto.getTrickplayTileSheets(
 
 	val headers = api.trickplayHeaders()
 	return (0 until sheetCount).map { sheetIndex ->
-		getTrickplayTileSheet(api, sourceUuid, info, sheetIndex, headers)
+		getTrickplayTileSheet(api, sourceUuid, info, sheetIndex, headers) ?: return emptyList()
 	}
 }
 
@@ -98,14 +98,17 @@ private fun BaseItemDto.getTrickplayTileSheet(
 	info: TrickplayInfoDto,
 	sheetIndex: Int,
 	headers: NetworkHeaders,
-): TrickplayTileSheet {
-	return TrickplayTileSheet(
-		url = api.trickPlayApi.getTrickplayTileImageUrl(
+): TrickplayTileSheet? {
+	val url = api.imageUrlOrNull {
+		api.trickPlayApi.getTrickplayTileImageUrl(
 			itemId = id,
 			width = info.width,
 			index = sheetIndex,
 			mediaSourceId = sourceId,
-		),
+		)
+	} ?: return null
+	return TrickplayTileSheet(
+		url = url,
 		headers = headers,
 		columns = info.tileWidth,
 		rows = info.tileHeight,

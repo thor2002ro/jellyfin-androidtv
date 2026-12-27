@@ -276,7 +276,7 @@ private fun ChapterThumbnail(
 					fillHeight = fillHeight,
 				)
 			}
-			VideoPlayerThumbnailImage(
+			if (url != null) VideoPlayerThumbnailImage(
 				url = url,
 				width = fillWidth,
 				height = fillHeight,

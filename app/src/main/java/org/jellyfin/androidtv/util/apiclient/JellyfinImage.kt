@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.util.apiclient
 
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.MissingBaseUrlException
 import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemPerson
@@ -27,22 +28,34 @@ fun JellyfinImage.getUrl(
 	maxHeight: Int? = null,
 	fillWidth: Int? = null,
 	fillHeight: Int? = null,
-): String = when (source) {
-	JellyfinImageSource.USER -> api.imageApi.getUserImageUrl(
-		userId = item,
-		tag = tag,
-	)
+): String? = api.imageUrlOrNull {
+	when (source) {
+		JellyfinImageSource.USER -> api.imageApi.getUserImageUrl(
+			userId = item,
+			tag = tag,
+		)
 
-	else -> api.imageApi.getItemImageUrl(
-		itemId = item,
-		imageType = type,
-		tag = tag,
-		imageIndex = index,
-		maxWidth = maxWidth,
-		maxHeight = maxHeight,
-		fillWidth = fillWidth,
-		fillHeight = fillHeight,
-	)
+		else -> api.imageApi.getItemImageUrl(
+			itemId = item,
+			imageType = type,
+			tag = tag,
+			imageIndex = index,
+			maxWidth = maxWidth,
+			maxHeight = maxHeight,
+			fillWidth = fillWidth,
+			fillHeight = fillHeight,
+		)
+	}
+}
+
+internal inline fun ApiClient.imageUrlOrNull(build: () -> String): String? {
+	if (baseUrl == null) return null
+	return try {
+		build()
+	} catch (_: MissingBaseUrlException) {
+		// Logout can clear the client between the check and the SDK call.
+		null
+	}
 }
 
 enum class JellyfinImageSource {
