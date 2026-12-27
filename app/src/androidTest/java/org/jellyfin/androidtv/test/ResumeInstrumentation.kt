@@ -227,7 +227,7 @@ class PlaybackTestInstrumentation : Instrumentation() {
 
 	private fun runServerCatalog(results: MutableList<PlaybackTestResult>) = runBlocking {
 		val verifiesServerStop = "player-flow" in arguments.suites &&
-			arguments.scenario in setOf("server-stops", "server-manual-stop", "server-next-episode")
+			arguments.scenario in setOf("server-stops", "server-manual-stop", "server-next-episode", "server-retry")
 		val environment = PlaybackServerSession.connect(arguments.testUser, useCurrentAccount = verifiesServerStop)
 			.loadEnvironment(arguments.testFolder, restorableOnly = verifiesServerStop)
 		serverEnvironment = environment

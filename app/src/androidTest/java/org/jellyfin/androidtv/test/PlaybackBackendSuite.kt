@@ -140,8 +140,9 @@ class PlaybackBackendSuite(
 					selectedSubtitleCodec = testCase.selectedSubtitleCodec,
 				)
 			}
-		} else if (playerFlowOnly && scenarioFilter in setOf("server-stops", "server-manual-stop", "server-next-episode")) {
+		} else if (playerFlowOnly && scenarioFilter in setOf("server-stops", "server-manual-stop", "server-next-episode", "server-retry")) {
 			listOf(
+				BackendCase("server-retry", "1080p-sdr-avc", verifyHealth = false, verifyServerStop = true),
 				BackendCase("server-manual-stop", "1080p-sdr-avc", verifyHealth = false, verifyServerStop = true),
 				BackendCase("server-next-episode", "1080p-sdr-avc", nextEpisode = true, verifyHealth = false, verifyServerStop = true),
 			)
@@ -436,6 +437,19 @@ class PlaybackBackendSuite(
 			}
 			val expectedStopPosition = if (testCase.verifyServerStop) {
 				await("Jellyfin accepted playback start", 12_000) { acceptedStarts.get() == 1 }
+				if (testCase.id == "server-retry") {
+					// Reopen the same URL with the same server session, as on a tuner retry.
+					activeStream = stream.copy(onAccepted = { stream.onAccepted?.invoke() })
+					runBlocking {
+						withContext(Dispatchers.Main) { check(manager.reloadCurrentMediaStream(1.seconds)) }
+					}
+					await("Jellyfin accepted replacement start", 35_000) {
+						check(playbackError == null) { playbackError.orEmpty() }
+						acceptedStarts.get() >= 2 && onMain { manager.state.playState.value == PlayState.PLAYING }
+					}
+					check(acceptedStops.get() == 0) { "Retry closed the playback session" }
+					stopPosition.set(null)
+				}
 				val target = onMain { backend.getPositionInfo().duration / 4 }
 				check(target > 2.seconds) { "Fixture duration is too short to check resume position" }
 				onMain { manager.state.seek(target) }
@@ -482,6 +496,7 @@ class PlaybackBackendSuite(
 					"Jellyfin persisted $persisted ticks, expected ${reported.inWholeTicks}"
 				}
 				SystemClock.sleep(1_500)
+				if (testCase.id == "server-retry") check(acceptedStarts.get() == 2) { "Duplicate replacement start" }
 				check(acceptedStops.get() == 1) { "Jellyfin accepted ${acceptedStops.get()} stops for the outgoing session" }
 				check(playbackError == null) { playbackError.orEmpty() }
 				return "acceptedStops=1 expectedMs=${expectedStopPosition.inWholeMilliseconds} " +

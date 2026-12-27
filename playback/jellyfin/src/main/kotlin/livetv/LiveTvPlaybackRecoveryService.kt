@@ -72,7 +72,7 @@ class LiveTvPlaybackRecoveryService(
 			}
 
 			override fun onMediaStreamEnd(mediaStream: PlayableMediaStream, position: kotlin.time.Duration) {
-				startStreamEndRecovery()
+				startStreamEndRecovery(mediaStream)
 			}
 		})
 
@@ -192,7 +192,7 @@ class LiveTvPlaybackRecoveryService(
 		)
 	}
 
-	private fun startStreamEndRecovery() {
+	private fun startStreamEndRecovery(ended: PlayableMediaStream) {
 		if (!state.playWhenReady.value) return
 		if (streamEndRecoveryJob?.isActive == true) return
 		if (lastPlaybackError != null) return
@@ -215,22 +215,23 @@ class LiveTvPlaybackRecoveryService(
 					val currentEntry = manager.queue.entry.value
 					if (currentEntry != null && currentEntry !== entry) return@launch
 
-					val retryEntry = currentEntry ?: entry
-					if (!liveTvPlaybackPolicy.isLiveTv(retryEntry)) return@launch
-
-					retryEntry.mediaStream = null
+					if (!liveTvPlaybackPolicy.isLiveTv(entry)) return@launch
+					if (manager.preparingEntry?.value === entry) continue
+					if (!canRetryEndedStream(entry, ended, currentEntry, state.playState.value)) return@launch
 
 					if (currentEntry == null) {
+						// Reselecting a cached entry must resolve a fresh stream.
+						if (entry.mediaStream === ended) entry.mediaStream = null
 						Timber.i("Restarting Live TV queue entry after stream ended")
 						manager.queue.setIndex(entryIndex)
-					} else if (state.playState.value != PlayState.PLAYING && state.playState.value != PlayState.BUFFERING) {
-						reloadCurrentLiveTvStream(
-							startMessage = "Reloading Live TV queue entry after stream ended",
-							successMessage = "Reloaded Live TV queue entry after stream ended",
-							failureMessage = "Unable to reload Live TV queue entry after stream ended",
-						)
 					} else {
-						return@launch
+						// Reload resolves a new stream itself. Keep the current one until it succeeds.
+						if (reloadCurrentLiveTvStream(
+								startMessage = "Reloading Live TV queue entry after stream ended",
+								successMessage = "Reloaded Live TV queue entry after stream ended",
+								failureMessage = "Unable to reload Live TV queue entry after stream ended",
+							)
+						) return@launch
 					}
 				}
 			} finally {
@@ -429,6 +430,17 @@ class LiveTvPlaybackRecoveryService(
 		private val LIVE_TV_STARTUP_RECOVERY_INTERVAL = 30.seconds
 		private val STALLED_BUFFER_RECOVERY_INTERVAL = 3.seconds
 	}
+}
+
+internal fun canRetryEndedStream(
+	entry: QueueEntry,
+	ended: PlayableMediaStream,
+	currentEntry: QueueEntry?,
+	playState: PlayState,
+): Boolean {
+	val stream = entry.mediaStream
+	if (stream != null && stream !== ended) return false
+	return currentEntry == null || (currentEntry === entry && (playState == PlayState.STOPPED || playState == PlayState.ERROR))
 }
 
 internal fun shouldReloadBufferedLiveTvStall(

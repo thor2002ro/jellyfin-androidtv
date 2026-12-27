@@ -1,9 +1,10 @@
 package org.jellyfin.playback.jellyfin.playsession
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
@@ -24,8 +25,8 @@ import org.jellyfin.playback.core.queue.queue
 import org.jellyfin.playback.jellyfin.livetv.liveTvChannelId
 import org.jellyfin.playback.jellyfin.queue.baseItem
 import org.jellyfin.playback.jellyfin.queue.liveStreamId
-import org.jellyfin.playback.jellyfin.queue.mediaSourceId
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.liveTvApi
 import org.jellyfin.sdk.api.client.extensions.sessionApi
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -54,63 +55,30 @@ class PlaySessionService(
 	private var selectedAudioStreamIndex: Int? = null
 	private var selectedSubtitleStreamIndex: Int? = null
 	private var observedTrackSelection: Pair<Int?, Int?>? = null
-	private val stoppedPlaySessionIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-	private var activePlaybackKey: String? = null
-	private var activeSession: ActivePlaybackSession? = null
-	private var progressReportJob: Job? = null
+	private var lastStoppedStream: PlayableMediaStream? = null
+	private var activeSession: PlaybackReportSession? = null
+	private val reports = PlaybackReportQueue()
+	@Volatile private var explicitlyStoppedStream: PlayableMediaStream? = null
 	private var liveTvReportingState: LiveTvReportingState? = null
 
 	override suspend fun onInitialize() {
 		state.backendEvents.onEach { event ->
-			when (event) {
-				is PlayerBackendEvent.PlayStateChanged -> when (event.state) {
-					PlayState.PLAYING, PlayState.PAUSED -> {
-						val stream = event.stream ?: return@onEach
-						if (manager.queue.entry.value?.mediaStream !== stream) return@onEach
-						sendStreamStart()
-						startProgressReports(
-							if (event.state == PlayState.PLAYING) PROGRESS_REPORTING_INTERVAL else PAUSED_REPORTING_INTERVAL,
-						)
-					}
-					PlayState.BUFFERING -> {
-						// Initial buffering must not overwrite the saved resume point.
-						if (activeSession != null) startProgressReports(PROGRESS_REPORTING_INTERVAL)
-					}
-					PlayState.STOPPED, PlayState.ERROR -> {
-						val stream = event.stream ?: return@onEach
-						if (activeSession?.playSessionId != stream.identifier) return@onEach
-						stopProgressReports()
-						val failed = event.state == PlayState.ERROR
-						if (failed || !controlsTimedCompletion(stream)) {
-							stopReportedStream(stream.identifier, event.position, failed = failed)
-						}
-					}
-				}
-				is PlayerBackendEvent.MediaStreamEnded -> {
-					if (!controlsTimedCompletion(event.stream)) {
-						stopReportedStream(event.stream.identifier, event.position)
-					}
-				}
-				is PlayerBackendEvent.MediaStreamReplaced -> {
-					val entry = manager.queue.entry.value
-					val session = activeSession?.takeIf { it.playSessionId == event.stream.identifier } ?: return@onEach
-					if (entry?.mediaStream?.identifier != session.playSessionId && shouldKeepLiveStreamOpen(session, entry)) {
-						stopProgressReports()
-						Timber.d("Keeping Live TV live stream ${session.liveStreamId} open while changing playback session")
-						activeSession = null
-						activePlaybackKey = null
-					} else {
-						stopReportedStream(event.stream.identifier, event.position)
-					}
-				}
-			}
+			reports.serialized { handleBackendEvent(event) }
 		}.launchIn(coroutineScope)
+
+		// A retry can replace the stream without a new PLAYING transition.
+		coroutineScope.launch {
+			while (isActive) {
+				val playState = state.playState.first { it != PlayState.STOPPED && it != PlayState.ERROR }
+				delay(if (playState == PlayState.PAUSED) PAUSED_REPORTING_INTERVAL else PROGRESS_REPORTING_INTERVAL)
+				reports.serialized { sendStreamUpdate() }
+			}
+		}
 
 		manager.queue.entry.onEach {
 			selectedAudioStreamIndex = null
 			selectedSubtitleStreamIndex = null
 			observedTrackSelection = null
-			activePlaybackKey = null
 			liveTvReportingState = null
 		}.launchIn(coroutineScope)
 
@@ -120,16 +88,41 @@ class PlaySessionService(
 			.launchIn(coroutineScope)
 	}
 
-	private data class ActivePlaybackSession(
-		val playSessionId: String,
-		val mediaSourceId: String?,
-		val liveStreamId: String?,
-		val playlistItemId: String?,
-		val queue: List<QueueItem>,
-		val item: BaseItemDto,
-		val conversionMethod: MediaConversionMethod,
-		val streamStartedAt: LocalDateTime,
-	)
+	private suspend fun handleBackendEvent(event: PlayerBackendEvent) {
+		when (event) {
+			is PlayerBackendEvent.PlayStateChanged -> when (event.state) {
+				PlayState.PLAYING, PlayState.PAUSED -> {
+					val stream = event.stream ?: return
+					if (manager.queue.entry.value?.mediaStream !== stream) return
+					sendStreamUpdate()
+				}
+				PlayState.BUFFERING -> Unit
+				PlayState.STOPPED, PlayState.ERROR -> {
+					val stream = event.stream ?: return
+					val session = activeSession?.takeIf { it.stream === stream } ?: return
+					val entry = manager.queue.entry.value
+					if (entry?.mediaStream != null && entry.mediaStream !== stream) {
+						retireSession(session, entry, event.position)
+						return
+					}
+					val failed = event.state == PlayState.ERROR
+					if (failed || !controlsTimedCompletion(stream)) {
+						stopReportedStream(stream, event.position, failed = failed)
+					}
+				}
+			}
+			is PlayerBackendEvent.MediaStreamEnded -> {
+				if (!controlsTimedCompletion(event.stream)) {
+					val session = activeSession?.takeIf { it.stream === event.stream } ?: return
+					retireSession(session, manager.queue.entry.value, event.position)
+				}
+			}
+			is PlayerBackendEvent.MediaStreamReplaced -> {
+				val session = activeSession?.takeIf { it.stream === event.stream } ?: return
+				retireSession(session, manager.queue.entry.value, event.position)
+			}
+		}
+	}
 
 	private data class LiveTvReportingState(
 		val itemId: java.util.UUID,
@@ -157,86 +150,46 @@ class PlaySessionService(
 		}
 
 	fun sendUpdateIfActive() {
-		coroutineScope.launch { sendStreamUpdate() }
+		coroutineScope.launch { reports.serialized { sendStreamUpdate() } }
 	}
 
 	fun sendStopIfActive(positionOverride: Duration? = null) {
-		val stopPosition = positionOverride ?: state.positionInfo.active
-		val session = activeSession
-		val failed = state.playState.value == PlayState.ERROR || session == null
-		if (session != null) {
-			if (!stoppedPlaySessionIds.add(session.playSessionId)) return
-			coroutineScope.launch {
-				val reporting = getPlaybackReportingState(
-					item = session.item,
-					conversionMethod = session.conversionMethod,
-					streamStartedAt = session.streamStartedAt,
-					playerPosition = stopPosition,
-				)
-				reportPlaybackStopped(
-					itemId = session.item.id,
-					item = reporting.item,
-					playSessionId = session.playSessionId,
-					mediaSourceId = session.mediaSourceId,
-					liveStreamId = session.liveStreamId,
-					playlistItemId = session.playlistItemId,
-					positionTicks = reporting.positionTicks,
-					queue = session.queue,
-					failed = failed,
-				)
-			}
-			return
+		val entry = manager.queue.entry.value
+		val stream = entry?.mediaStream
+		explicitlyStoppedStream = stream
+		val position = positionOverride ?: state.positionInfo.active
+		val failed = state.playState.value == PlayState.ERROR
+		// The caller can clear the queue immediately after this call.
+		val fallback = entry?.baseItem?.let { item ->
+			if (stream == null) return@let null
+			val queue = manager.queue.entries.value.mapNotNull { it.baseItem }
+				.map { QueueItem(id = it.id, playlistItemId = it.playlistItemId) }
+			PlaybackReportSession(stream, item, queue, position)
 		}
 
-		val entry = manager.queue.entry.value ?: return
-		val stream = entry.mediaStream ?: return
-		val item = entry.baseItem ?: return
-		if (!stoppedPlaySessionIds.add(stream.identifier)) return
-		val queue = manager.queue.entries.value
-			.mapNotNull { it.baseItem }
-			.map { QueueItem(id = it.id, playlistItemId = it.playlistItemId) }
-
-		coroutineScope.launch {
-			val reporting = getPlaybackReportingState(
-				item = item,
-				conversionMethod = stream.conversionMethod,
-				streamStartedAt = null,
-				playerPosition = stopPosition,
-			)
-			reportPlaybackStopped(
-				itemId = item.id,
-				item = reporting.item,
-				playSessionId = stream.identifier,
-				mediaSourceId = entry.mediaSourceId,
-				liveStreamId = entry.liveStreamId,
-				playlistItemId = item.playlistItemId,
-				positionTicks = reporting.positionTicks,
-				queue = queue,
-				failed = failed,
-			)
-		}
-	}
-
-	private fun startProgressReports(interval: Duration) {
-		progressReportJob?.cancel()
-		progressReportJob = coroutineScope.launch {
-			while (isActive) {
-				delay(interval)
-				when (state.playState.value) {
-					PlayState.PLAYING,
-					PlayState.BUFFERING,
-					PlayState.PAUSED -> sendStreamUpdate()
-
-					PlayState.STOPPED,
-					PlayState.ERROR -> break
+		reports.enqueueStop(coroutineScope) {
+			val session = activeSession
+			if (session != null && (stream == null || session.stream === stream)) {
+				stopReportedStream(session.stream, position, failed)
+			} else if (fallback != null) {
+				if (session != null && !session.sharesSessionWith(fallback.playSessionId, fallback.item, fallback.liveStreamId)) {
+					stopReportedStream(session.stream, null, failed)
 				}
+				activeSession = null
+				sendStreamStop(fallback, failed = true, position = position)
 			}
 		}
 	}
 
-	private fun stopProgressReports() {
-		progressReportJob?.cancel()
-		progressReportJob = null
+	private suspend fun retireSession(session: PlaybackReportSession, entry: QueueEntry?, position: Duration?) {
+		val replacement = entry?.mediaStream
+		val keepOpen = session.sharesSessionWith(replacement?.identifier, entry?.baseItem, entry?.liveStreamId)
+		if (replacement !== session.stream && keepOpen) {
+			// A stop would close the tuner or stop the replacement using the same session ID.
+			activeSession = null
+		} else {
+			stopReportedStream(session.stream, position)
+		}
 	}
 
 	fun setSelectedStreamIndexes(
@@ -257,7 +210,7 @@ class PlaySessionService(
 		observedTrackSelection = selection
 		selectedAudioStreamIndex = audioStreamIndex
 		selectedSubtitleStreamIndex = subtitleStreamIndex
-		if (activeSession != null) sendStreamUpdate()
+		reports.serialized { if (activeSession != null) sendStreamUpdate() }
 	}
 
 	private suspend fun getSelectedAudioStreamIndex() = withContext(Dispatchers.Main) {
@@ -279,106 +232,47 @@ class PlaySessionService(
 			.map { QueueItem(id = it.id, playlistItemId = it.playlistItemId) }
 	}
 
-	private suspend fun sendStreamStart() {
-		if (state.playState.value != PlayState.PLAYING && state.playState.value != PlayState.PAUSED) return
-		val entry = manager.queue.entry.value ?: return
-		val stream = entry.mediaStream ?: return
-		val item = entry.baseItem ?: return
-		val playbackKey = "${item.id}:${stream.identifier}"
-		val session = activeSession
-		if (session != null && session.playSessionId != stream.identifier &&
-			session.playSessionId !in stoppedPlaySessionIds
-		) return
-
-		if (
-			activePlaybackKey == playbackKey &&
-			session != null &&
-			session.item.id == item.id &&
-			session.playSessionId == stream.identifier
-		) {
-			sendStreamUpdate()
-			return
-		}
-
-		stoppedPlaySessionIds.remove(stream.identifier)
-		val queue = getQueue()
-		val streamStartedAt = LocalDateTime.now()
-		val playMethod = stream.conversionMethod.playMethod
-		val reporting = getPlaybackReportingState(
-			item = item,
-			conversionMethod = stream.conversionMethod,
-			streamStartedAt = streamStartedAt,
-			now = streamStartedAt,
-		)
-		val audioStreamIndex = getSelectedAudioStreamIndex()
-		val subtitleStreamIndex = getSelectedSubtitleStreamIndex()
-		val repeatMode = state.repeatMode.value.remoteRepeatMode
-		val canSeek = withContext(Dispatchers.Main) { state.canSeek }
-		val playbackOrder = when (state.playbackOrder.value) {
-			org.jellyfin.playback.core.model.PlaybackOrder.DEFAULT -> PlaybackOrder.DEFAULT
-			org.jellyfin.playback.core.model.PlaybackOrder.RANDOM -> PlaybackOrder.SHUFFLE
-			org.jellyfin.playback.core.model.PlaybackOrder.SHUFFLE -> PlaybackOrder.SHUFFLE
-		}
-		var reported = false
-
-		runCatching {
-			api.sessionApi.reportPlaybackStart(
-				PlaybackStartInfo(
-					itemId = item.id,
-					item = reporting.item,
-					playSessionId = stream.identifier,
-					mediaSourceId = entry.mediaSourceId,
-					liveStreamId = entry.liveStreamId,
-					playlistItemId = item.playlistItemId,
-					canSeek = canSeek,
-					isMuted = state.volume.muted,
-					volumeLevel = (state.volume.volume * 100).roundToInt(),
-					isPaused = state.playState.value == PlayState.PAUSED,
-					aspectRatio = state.videoGeometry.value.videoAspectRatio.toString(),
-					positionTicks = reporting.positionTicks,
-					playMethod = playMethod,
-					audioStreamIndex = audioStreamIndex,
-					subtitleStreamIndex = subtitleStreamIndex,
-					repeatMode = repeatMode,
-					nowPlayingQueue = queue,
-					playbackOrder = playbackOrder,
-				)
-			)
-		}.onSuccess {
-			reported = true
-			Timber.i("Reported playback start for ${item.id} session ${stream.identifier}")
-		}.onFailure { error -> Timber.w(error, "Failed to send playback start event") }
-
-		if (reported) {
-			activePlaybackKey = playbackKey
-			activeSession = ActivePlaybackSession(
-				playSessionId = stream.identifier,
-				mediaSourceId = entry.mediaSourceId,
-				liveStreamId = entry.liveStreamId,
-				playlistItemId = item.playlistItemId,
-				queue = queue,
-				item = item,
-				conversionMethod = stream.conversionMethod,
-				streamStartedAt = streamStartedAt,
-			)
-		}
-	}
-
 	private suspend fun sendStreamUpdate() {
-		if (state.playState.value == PlayState.ERROR || state.playState.value == PlayState.STOPPED) return
 		val entry = manager.queue.entry.value ?: return
 		val stream = entry.mediaStream ?: return
-		val session = activeSession
-		if (session?.playSessionId != stream.identifier) {
-			sendStreamStart()
-			return
+		if (!canReport(stream)) return
+		val previous = activeSession
+		if (previous != null && previous.stream !== stream) {
+			if (!canStart()) return
+			retireSession(previous, entry, null)
 		}
+
+		val existing = activeSession
+		if (existing?.registered != true && !canStart()) return
+		val queue = try {
+			getQueue()
+		} catch (error: CancellationException) {
+			throw error
+		} catch (error: Exception) {
+			Timber.w(error, "Unable to load upcoming items for playback reporting")
+			emptyList()
+		}
+		val session = withContext(Dispatchers.Main) {
+			if (!canReport(stream)) return@withContext null
+			val position = state.positionInfo.active
+			if (existing != null) {
+				existing.lastPosition = position
+				existing
+			} else {
+				val item = entry.baseItem ?: return@withContext null
+				PlaybackReportSession(stream, item, queue, position)
+			}
+		} ?: return
+
+		activeSession = session
+		lastStoppedStream = null
 		val reporting = getPlaybackReportingState(
 			item = session.item,
 			conversionMethod = session.conversionMethod,
 			streamStartedAt = session.streamStartedAt,
+			playerPosition = session.lastPosition,
 		)
-		val playMethod = stream.conversionMethod.playMethod
+		val playMethod = session.conversionMethod.playMethod
 		val audioStreamIndex = getSelectedAudioStreamIndex()
 		val subtitleStreamIndex = getSelectedSubtitleStreamIndex()
 		val repeatMode = state.repeatMode.value.remoteRepeatMode
@@ -388,9 +282,40 @@ class PlaySessionService(
 			org.jellyfin.playback.core.model.PlaybackOrder.RANDOM -> PlaybackOrder.SHUFFLE
 			org.jellyfin.playback.core.model.PlaybackOrder.SHUFFLE -> PlaybackOrder.SHUFFLE
 		}
+		if (!canReport(stream)) return
 		val isPaused = state.playState.value == PlayState.PAUSED
+		if (!session.registered) {
+			if (!canStart()) return
+			val error = reportError("start") {
+				api.sessionApi.reportPlaybackStart(
+					PlaybackStartInfo(
+						itemId = session.item.id,
+						item = reporting.item,
+						playSessionId = session.playSessionId,
+						mediaSourceId = session.mediaSourceId,
+						liveStreamId = session.liveStreamId,
+						playlistItemId = session.playlistItemId,
+						canSeek = canSeek,
+						isMuted = state.volume.muted,
+						volumeLevel = (state.volume.volume * 100).roundToInt(),
+						isPaused = isPaused,
+						aspectRatio = state.videoGeometry.value.videoAspectRatio.toString(),
+						positionTicks = reporting.positionTicks,
+						playMethod = playMethod,
+						audioStreamIndex = audioStreamIndex,
+						subtitleStreamIndex = subtitleStreamIndex,
+						repeatMode = repeatMode,
+						nowPlayingQueue = queue,
+						playbackOrder = playbackOrder,
+					)
+				)
+			}
+			session.recordStart(error == null)
+			if (error == null) Timber.i("Reported playback start for ${session.item.id} session ${session.playSessionId}")
+			return
+		}
 
-		runCatching {
+		val progressError = reportError("progress") {
 			api.sessionApi.reportPlaybackProgress(
 				PlaybackProgressInfo(
 					itemId = session.item.id,
@@ -409,17 +334,34 @@ class PlaySessionService(
 					audioStreamIndex = audioStreamIndex,
 					subtitleStreamIndex = subtitleStreamIndex,
 					repeatMode = repeatMode,
-					nowPlayingQueue = getQueue(),
+					nowPlayingQueue = queue,
 					playbackOrder = playbackOrder,
 				)
 			)
-		}.onFailure { error -> Timber.w("Failed to send playback update event", error) }
-
-		if (session.playSessionId.isNotBlank()) {
-			runCatching {
-				api.sessionApi.pingPlaybackSession(session.playSessionId)
-			}.onFailure { error -> Timber.w(error, "Failed to ping playback session") }
 		}
+		val pingError = if (session.playSessionId.isNotBlank() && canReport(stream)) {
+			reportError("ping") { api.sessionApi.pingPlaybackSession(session.playSessionId) }
+		} else null
+		session.recordUpdate(progressError == null, progressError.isMissingSession() || pingError.isMissingSession())
+	}
+
+	private fun canStart() = state.playState.value == PlayState.PLAYING || state.playState.value == PlayState.PAUSED
+
+	private fun canReport(stream: PlayableMediaStream): Boolean =
+		stream !== explicitlyStoppedStream && manager.queue.entry.value?.mediaStream === stream &&
+			manager.preparingEntry?.value !== stream.queueEntry &&
+			state.playState.value != PlayState.ERROR && state.playState.value != PlayState.STOPPED
+
+	private fun Exception?.isMissingSession() = this is InvalidStatusException && (status == 404 || status == 410)
+
+	private suspend fun reportError(event: String, send: suspend () -> Unit): Exception? = try {
+		send()
+		null
+	} catch (error: CancellationException) {
+		throw error
+	} catch (error: Exception) {
+		Timber.w(error, "Failed to send playback %s", event)
+		error
 	}
 
 	private suspend fun getPlaybackReportingState(
@@ -427,18 +369,11 @@ class PlaySessionService(
 		conversionMethod: MediaConversionMethod,
 		streamStartedAt: LocalDateTime?,
 		now: LocalDateTime = LocalDateTime.now(),
-		playerPosition: Duration? = null,
+		playerPosition: Duration,
 	): PlaybackReportingState {
 		val reportingItem = getLiveTvReportingItem(item)
 		val positionItem = reportingItem ?: item
-		val positionTicks = withContext(Dispatchers.Main) {
-			positionItem.getReportingPositionTicks(
-				conversionMethod,
-				playerPosition ?: state.positionInfo.active,
-				streamStartedAt,
-				now = now,
-			)
-		}
+		val positionTicks = positionItem.getReportingPositionTicks(conversionMethod, playerPosition, streamStartedAt, now)
 
 		return PlaybackReportingState(
 			item = reportingItem,
@@ -477,6 +412,7 @@ class PlaySessionService(
 			runCatching {
 				api.liveTvApi.getChannel(channelId).content
 			}.onFailure { error ->
+				if (error is CancellationException) throw error
 				Timber.w(error, "Failed to refresh Live TV reporting program")
 			}.getOrNull()
 		} ?: return null
@@ -502,149 +438,63 @@ class PlaySessionService(
 		}
 	}
 
-	private suspend fun sendStreamStop() {
-		val entry = manager.queue.entry.value ?: return
-		val stream = entry.mediaStream ?: return
-		val item = entry.baseItem ?: return
-		val reporting = getPlaybackReportingState(
-			item = item,
-			conversionMethod = stream.conversionMethod,
-			streamStartedAt = null,
-		)
-
-		sendStreamStop(
-			itemId = item.id,
-			item = reporting.item,
-			playSessionId = stream.identifier,
-			mediaSourceId = entry.mediaSourceId,
-			liveStreamId = entry.liveStreamId,
-			playlistItemId = item.playlistItemId,
-			positionTicks = reporting.positionTicks,
-			queue = getQueue(),
-			failed = true,
-		)
-	}
-
-	private suspend fun sendActiveStreamStop(failed: Boolean = false) {
-		val session = activeSession
-		if (session != null) sendStreamStop(session, failed)
-		else sendStreamStop()
-	}
-
-	private fun shouldKeepLiveStreamOpen(
-		session: ActivePlaybackSession,
-		entry: QueueEntry?,
-	): Boolean {
-		val item = entry?.baseItem ?: return false
-		val liveStreamId = entry.liveStreamId ?: return false
-
-		return session.item.id == item.id &&
-			!session.liveStreamId.isNullOrBlank() &&
-			session.liveStreamId == liveStreamId
-	}
-
-	private suspend fun sendStreamStop(
-		itemId: java.util.UUID,
-		item: BaseItemDto?,
-		playSessionId: String,
-		mediaSourceId: String?,
-		liveStreamId: String?,
-		playlistItemId: String?,
-		positionTicks: Long,
-		queue: List<QueueItem>,
-		failed: Boolean,
-	) {
-		if (!stoppedPlaySessionIds.add(playSessionId)) return
-
-		reportPlaybackStopped(
-			itemId = itemId,
-			item = item,
-			playSessionId = playSessionId,
-			mediaSourceId = mediaSourceId,
-			liveStreamId = liveStreamId,
-			playlistItemId = playlistItemId,
-			positionTicks = positionTicks,
-			queue = queue,
-			failed = failed,
-		)
-	}
+	private fun PlaybackReportSession.sharesSessionWith(
+		replacementId: String?,
+		replacementItem: BaseItemDto?,
+		replacementLiveStreamId: String?,
+	): Boolean = keepSessionOpenOnRetry(
+		playSessionId, replacementId,
+		sameLiveStream = item.id == replacementItem?.id && !liveStreamId.isNullOrBlank() && liveStreamId == replacementLiveStreamId,
+	)
 
 	private suspend fun controlsTimedCompletion(stream: PlayableMediaStream): Boolean = withContext(Dispatchers.Main.immediate) {
 		manager.queue.entry.value?.mediaStream === stream &&
 			manager.getService<QueueService>()?.controlsTimedCompletion() == true
 	}
 
-	private suspend fun stopReportedStream(identifier: String, position: Duration?, failed: Boolean = state.playState.value == PlayState.ERROR) {
-		val session = activeSession?.takeIf { it.playSessionId == identifier } ?: return
-		stopProgressReports()
+	private suspend fun stopReportedStream(stream: PlayableMediaStream, position: Duration?, failed: Boolean = state.playState.value == PlayState.ERROR) {
+		val session = activeSession?.takeIf { it.stream === stream } ?: return
 		sendStreamStop(session, failed = failed, position = position)
 		if (activeSession === session) {
 			activeSession = null
-			activePlaybackKey = null
 		}
 	}
 
 	private suspend fun sendStreamStop(
-		session: ActivePlaybackSession,
+		session: PlaybackReportSession,
 		failed: Boolean = state.playState.value == PlayState.ERROR,
 		position: Duration? = null,
 	) {
-		if (!stoppedPlaySessionIds.add(session.playSessionId)) return
+		if (lastStoppedStream === session.stream) return
+		lastStoppedStream = session.stream
 		val reporting = getPlaybackReportingState(
 			item = session.item,
 			conversionMethod = session.conversionMethod,
 			streamStartedAt = session.streamStartedAt,
-			playerPosition = position,
+			playerPosition = position ?: session.lastPosition,
 		)
 
-		reportPlaybackStopped(
-			itemId = session.item.id,
-			item = reporting.item,
-			playSessionId = session.playSessionId,
-			mediaSourceId = session.mediaSourceId,
-			liveStreamId = session.liveStreamId,
-			playlistItemId = session.playlistItemId,
-			positionTicks = reporting.positionTicks,
-			queue = session.queue,
-			failed = failed,
-		)
-	}
-
-	private suspend fun reportPlaybackStopped(
-		itemId: java.util.UUID,
-		item: BaseItemDto?,
-		playSessionId: String,
-		mediaSourceId: String?,
-		liveStreamId: String?,
-		playlistItemId: String?,
-		positionTicks: Long,
-		queue: List<QueueItem>,
-		failed: Boolean,
-	) {
-		runCatching {
+		val error = reportError("stop") {
 			api.sessionApi.reportPlaybackStopped(
 				PlaybackStopInfo(
-					itemId = itemId,
-					item = item,
-					playSessionId = playSessionId,
-					mediaSourceId = mediaSourceId,
-					liveStreamId = liveStreamId,
-					playlistItemId = playlistItemId,
-					positionTicks = positionTicks,
+					itemId = session.item.id,
+					item = reporting.item,
+					playSessionId = session.playSessionId,
+					mediaSourceId = session.mediaSourceId,
+					liveStreamId = session.liveStreamId,
+					playlistItemId = session.playlistItemId,
+					positionTicks = reporting.positionTicks,
 					failed = failed,
-					nowPlayingQueue = queue,
+					nowPlayingQueue = session.queue,
 				)
 			)
-		}.onSuccess {
-			Timber.i("Reported playback stopped for $itemId session $playSessionId")
-			if (activeSession?.playSessionId == playSessionId) {
-				activeSession = null
-				activePlaybackKey = null
-			}
-		}.onFailure { error -> Timber.w("Failed to send playback stop event", error) }
-
+		}
+		if (error == null) Timber.i("Reported playback stopped for ${session.item.id} session ${session.playSessionId}")
 	}
 }
+
+internal fun keepSessionOpenOnRetry(previousId: String, replacementId: String?, sameLiveStream: Boolean): Boolean =
+	sameLiveStream || (previousId.isNotBlank() && previousId == replacementId)
 
 internal fun List<PlayerTrack>.selectedJellyfinStreamIndex(fallback: Int?): Int? {
 	val selected = firstOrNull(PlayerTrack::isSelected) ?: return fallback
