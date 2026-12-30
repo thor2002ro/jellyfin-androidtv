@@ -227,6 +227,9 @@ class LibMPVBackend(
 		val playerWorker = Executors.newSingleThreadExecutor { task ->
 			Thread(task, "mpv-player-setup").apply { isDaemon = true }
 		}
+		val disposalWorker = Executors.newSingleThreadExecutor { task ->
+			Thread(task, "mpv-player-close").apply { isDaemon = true }
+		}
 	}
 
 	override val reportsBufferedPosition = true
@@ -290,7 +293,6 @@ class LibMPVBackend(
 	private val handler = Handler(Looper.getMainLooper())
 	private val commandRequests = LibMPVCommandRequests()
 	private val subtitleOverlayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-	private val playerLock = Any()
 	private lateinit var player: MPV
 	@Volatile
 	private var playerReady = false
@@ -298,12 +300,14 @@ class LibMPVBackend(
 	private var playerSetup = CompletableFuture.completedFuture(Unit)
 	private var pendingInstanceOptions: Map<String, String>? = null
 	private val emptyProperties = ObservedProperties()
-	private val playerLoader = LibMPVPlayerLoader<MPV>(playerWorker, { handler.post(it) }) { target ->
-		synchronized(playerLock) {
+	private val playerLoader = LibMPVPlayerLoader<MPV>(playerWorker, { handler.post(it) }, { target ->
+		val started = System.nanoTime()
+		synchronized(target) {
 			runCatching { target.close() }
 				.onFailure { error -> Timber.w(error, "Unable to destroy MPV instance cleanly") }
 		}
-	}
+		Timber.d("MPV retirement finished in %d ms", (System.nanoTime() - started) / 1_000_000)
+	}, disposalWorker)
 	private var playerObserver: MPV.EventObserver? = null
 	@Volatile
 	private var released = false
@@ -779,7 +783,7 @@ class LibMPVBackend(
 					continue
 				}
 				val node = runCatching {
-					readLibMPVSubtitleOverlay(playerLock, { isActive && generation == playerGeneration && nativeSubtitleModeActive }) {
+					readLibMPVSubtitleOverlay(target, { isActive && generation == playerGeneration && nativeSubtitleModeActive }) {
 						target.commandNode(
 							"subtitle-overlay-raw",
 							previousChangeId.toString(),
@@ -825,7 +829,8 @@ class LibMPVBackend(
 	}
 
 	override fun replaceItem(item: QueueEntry) {
-		setMedia(requireNotNull(item.mediaStream))
+		// A recovery reload can keep the queue entry while its native stream is stuck.
+		setMedia(requireNotNull(item.mediaStream), replacePlayer = true)
 	}
 
 	private fun retryRejectedPassthrough() {
@@ -835,7 +840,7 @@ class LibMPVBackend(
 		setMedia(stream, retryStart = initialStartPosition)
 	}
 
-	private fun setMedia(stream: PlayableMediaStream, retryStart: Duration? = null) {
+	private fun setMedia(stream: PlayableMediaStream, retryStart: Duration? = null, replacePlayer: Boolean = false) {
 		currentStream?.takeIf { it !== stream }?.let { previous ->
 			listener?.onMediaStreamReplaced(previous, getPositionInfo().active)
 		}
@@ -843,7 +848,7 @@ class LibMPVBackend(
 		cancelNvidiaFallbackResync(restorePlayback = false)
 		stopNativeSubtitleOverlay()
 		clearVideoGeometry()
-		val forceRecreate = retryStart != null || currentStream?.queueEntry !== stream.queueEntry
+		val forceRecreate = replacePlayer || retryStart != null || currentStream?.queueEntry !== stream.queueEntry
 		passthroughRetry.begin(
 			sameEntry = currentStream?.queueEntry === stream.queueEntry,
 			sameStream = currentStream === stream,
@@ -895,10 +900,15 @@ class LibMPVBackend(
 
 	private fun queueMediaLoad(stream: PlayableMediaStream) {
 		val generation = playerGeneration
+		val queued = System.nanoTime()
+		Timber.d("MPV load queued generation=%d", generation)
 		// Surface barriers must finish before MediaCodec starts decoding this item.
 		playerLoader.execute {
 			onPlayerEvent(generation) {
-				if (loadRequested && currentStream === stream && playerReady) loadMedia(stream)
+				if (loadRequested && currentStream === stream && playerReady) {
+					Timber.d("MPV load dispatched generation=%d wait=%d ms", generation, (System.nanoTime() - queued) / 1_000_000)
+					loadMedia(stream)
+				}
 			}
 		}
 	}
@@ -1055,13 +1065,13 @@ class LibMPVBackend(
 		doviRequestSession.clear()
 		cancelNvidiaFallbackResync(restorePlayback = false)
 		cleanup()
+		playerReady = false
 		if (::player.isInitialized) {
 			playerObserver?.let(player::removeObserver)
 			player.removeLogObserver(playerLogObserver)
 			playerLoader.retire(player)
 		}
 		playerObserver = null
-		playerReady = false
 		playerLoader.close()
 		playerSetup.completeExceptionally(IllegalStateException("MPV backend was released"))
 		currentStream = null
@@ -1293,8 +1303,9 @@ class LibMPVBackend(
 			check(Looper.myLooper() != Looper.getMainLooper()) { "MPV option loading must run off the main thread" }
 			playerSetup.join()
 		}
-		return synchronized(playerLock) {
-			check(playerReady && !released) { "MPV player is unavailable" }
+		val target = player
+		return synchronized(target) {
+			check(playerReady && !released && target === player) { "MPV player is unavailable" }
 			runCatching {
 				// Root key-action properties normally expose every option as a map. Accept
 				// array-shaped native nodes as well, and conservatively augment the names
@@ -1302,12 +1313,12 @@ class LibMPVBackend(
 				// so ordinary properties cannot leak into the option catalog.
 				val candidateNames = buildSet {
 					sequenceOf("options", "option-info").forEach { property ->
-						addAll(runCatching { player.getPropertyNode(property).optionNames() }
+						addAll(runCatching { target.getPropertyNode(property).optionNames() }
 							.getOrDefault(emptySet()))
 					}
 					addAll(
 						runCatching {
-							player.getPropertyNode("property-list")
+							target.getPropertyNode("property-list")
 								?.asArray()
 								.orEmpty()
 								.mapNotNull(MPVNode::asString)
@@ -1316,7 +1327,7 @@ class LibMPVBackend(
 				}
 
 				val catalog = candidateNames
-					.mapNotNull(::readOptionInfo)
+					.mapNotNull { readOptionInfo(target, it) }
 					.distinctBy(LibMPVOptionInfo::name)
 					.sortedBy(LibMPVOptionInfo::name)
 
@@ -1328,9 +1339,9 @@ class LibMPVBackend(
 		}
 	}
 
-	private fun readOptionInfo(candidateName: String): LibMPVOptionInfo? {
+	private fun readOptionInfo(target: MPV, candidateName: String): LibMPVOptionInfo? {
 		val info = runCatching {
-			player.getPropertyNode("option-info/$candidateName")?.asMap()
+			target.getPropertyNode("option-info/$candidateName")?.asMap()
 		}.getOrNull() ?: return null
 		val optionName = info["name"]?.asString()?.takeIf(String::isNotBlank) ?: return null
 

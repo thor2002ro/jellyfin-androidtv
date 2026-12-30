@@ -9,6 +9,34 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class LibMPVPlayerLoaderTests : FunSpec({
+	test("a blocked native close cannot stall replacement loading or a later restart") {
+		val setup = Executors.newSingleThreadExecutor()
+		val disposal = Executors.newSingleThreadExecutor()
+		val closing = CountDownLatch(1)
+		val resume = CountDownLatch(1)
+		val loaded = LinkedBlockingQueue<String>()
+		val detached = CountDownLatch(1)
+		val loader = LibMPVPlayerLoader<String>(setup, { it() }, {
+			check(detached.count == 0L)
+			closing.countDown()
+			resume.await()
+		}, disposal)
+		try {
+			loader.execute { detached.countDown() }
+			loader.retire("timed out")
+			closing.await(5, TimeUnit.SECONDS) shouldBe true
+			loader.execute { loaded.add("replacement") }
+			loaded.poll(5, TimeUnit.SECONDS) shouldBe "replacement"
+			loader.retire("replacement")
+			loader.load({ "restart" }, { player -> loader.execute { loaded.add(player) } }, { throw it })
+			loaded.poll(5, TimeUnit.SECONDS) shouldBe "restart"
+		} finally {
+			resume.countDown()
+			setup.shutdownNow()
+			disposal.shutdown()
+		}
+	}
+
 	test("creation is deferred and a superseded player is disposed instead of published") {
 		val work = ArrayDeque<Runnable>()
 		val replies = ArrayDeque<() -> Unit>()

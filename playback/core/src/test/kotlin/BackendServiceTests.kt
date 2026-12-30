@@ -138,6 +138,13 @@ class BackendServiceTests : FunSpec({
 		)
 
 		notifications shouldBe listOf("self-removing", "remaining")
+
+		notifications.clear()
+		service.BackendEventListener().onSubtitleTimingOffsetSupportChange(
+			supported = true,
+			resetTimingOnUnsupported = false,
+		)
+		notifications shouldBe listOf("remaining")
 	}
 
 })

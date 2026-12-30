@@ -3,6 +3,7 @@ package org.jellyfin.playback.jellyfin.recovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -322,10 +323,11 @@ class NetworkPlaybackRecoveryService(
 		setRecovering(entry)
 
 		val token = Any()
-		lateinit var job: Job
-		job = coroutineScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
+		// A second seek can cancel this worker before Main dispatches it. It must
+		// still join its predecessor so the latest seek waits for resolver cleanup.
+		@OptIn(DelicateCoroutinesApi::class)
+		val job = coroutineScope.launch(Dispatchers.Main, start = CoroutineStart.ATOMIC) {
 			try {
-				// Drain canceled requests even if another seek cancels this waiting worker.
 				withContext(NonCancellable) { previous?.job?.join() }
 				currentCoroutineContext().ensureActive()
 				recoverEntry(entry, entryRevision, sourceStream, retryPosition, reason, playWhenReady)
@@ -347,7 +349,6 @@ class NetworkPlaybackRecoveryService(
 			}
 		}
 		recoveryOwnership = NetworkRecoveryJobOwnership(entry, token, job, sourceStream, entryRevision, retryPosition)
-		job.start()
 	}
 
 	private suspend fun recoverEntry(entry: QueueEntry, entryRevision: Long, sourceStream: PlayableMediaStream?, retryPosition: Duration, reason: String, playWhenReady: Boolean) {

@@ -652,8 +652,10 @@ class NetworkRecoveryCompletionTests : FunSpec({
 					true
 				}
 				fixture.manager.state.seek(40.seconds)
-				withTimeout(2.seconds) { cleaningUp.await() }
+				// Don't yield the main dispatcher until both seeks have been submitted.
+				// The first seek's worker must drain the resolver even if canceled before dispatch.
 				fixture.manager.state.seek(60.seconds)
+				withTimeout(2.seconds) { cleaningUp.await() }
 				delay(4.seconds)
 				calls.get() shouldBe 1
 				releaseCleanup.complete(Unit)

@@ -159,10 +159,6 @@ class BackendService {
 	fun getTrackSelectionBackend(): TrackSelectionBackend? = _backend as? TrackSelectionBackend
 
 	inner class BackendEventListener : PlayerBackendEventListener() {
-		private fun <T> callListeners(
-			body: PlayerBackendEventListener.() -> T
-		): List<T> = listeners.map { listener -> listener.body() }
-
 		override fun onPlayStateChange(state: PlayState, stream: PlayableMediaStream?, position: Duration?) {
 			callListeners { onPlayStateChange(state, stream, position) }
 		}

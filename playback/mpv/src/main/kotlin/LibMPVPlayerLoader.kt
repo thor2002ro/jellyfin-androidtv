@@ -2,11 +2,12 @@ package org.jellyfin.playback.mpv
 
 import java.util.concurrent.Executor
 
-/** Called on the main thread; native work and disposal use one serial executor. */
+/** Keep surface operations ordered, then hand retired handles to a separate worker. */
 internal class LibMPVPlayerLoader<T>(
 	private val worker: Executor,
 	private val reply: (() -> Unit) -> Unit,
 	private val dispose: (T) -> Unit,
+	private val disposalWorker: Executor = worker,
 ) {
 	private var generation = 0L
 	private var closed = false
@@ -28,7 +29,7 @@ internal class LibMPVPlayerLoader<T>(
 
 	fun execute(work: () -> Unit) = worker.execute(work)
 
-	fun retire(player: T) = execute { dispose(player) }
+	fun retire(player: T) = execute { disposalWorker.execute { dispose(player) } }
 
 	fun close() {
 		closed = true
